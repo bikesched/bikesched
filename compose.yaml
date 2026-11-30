@@ -2,7 +2,7 @@ name: bikesched
 
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: bikesched
       POSTGRES_USER: bikesched
