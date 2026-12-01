@@ -40,7 +40,7 @@ testcontainers = "2.0.5"
 nanojson = "1.10"
 jsonassert = "1.5.3"
 hikaricp = "7.1.0"
-awaitility = "4.3.0"
+awaitility = "4.4.0"
 micrometer = "1.18.0"
 # Spring Framework version managed by the Spring Boot version above; keep in sync when bumping it
 # (only needed for the optional spring-tx dependency).
