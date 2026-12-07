@@ -20,7 +20,7 @@ jreleaser = "1.27.0"
 errorprone = "2.53.0"
 nullaway = "0.14.4"
 # Annotations of the PostgreSQL driver, read by NullAway at compile time only
-checker-qual = "4.4.0"
+checker-qual = "4.5.0"
 
 # Release tooling (build-logic): next release and snapshot versions
 jsemver = "0.10.2"
