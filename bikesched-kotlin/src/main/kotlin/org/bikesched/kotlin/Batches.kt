@@ -123,7 +123,7 @@ public inline fun <reified P, reified R> Job.startJobBatch(
   noinline compensation: (suspend (step: Step, item: JobBatchItem) -> Unit)? = null,
   noinline block: BatchItems<P>.() -> Unit = {},
 ): JobBatch<R> =
-  startJobBatchOf(
+  startJobBatchOf<P, R>(
     this,
     stepName,
     jobName,
@@ -259,8 +259,8 @@ internal fun <P, R> startJobBatchOf(
   job: Job,
   stepName: String,
   jobName: String,
-  payloadType: Class<P>,
-  resultType: Class<R>,
+  payloadType: Class<*>,
+  resultType: Class<*>,
   options: BatchOptions,
   block: BatchItems<P>.() -> Unit,
 ): JobBatch<R> {
