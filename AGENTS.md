@@ -38,11 +38,13 @@ what the library does; this file covers how to change it.
   (`publishAllPublicationsToGitHubPackagesRepository`, convention plugin `bikesched.publishing` with
   `maven-publish`). Keep its `java-version` list (and `release.yml`'s) in sync with `java` and
   `java-release` in the version catalog.
-- Releases: `.github/workflows/release.yml` (manual) cuts them, see `RELEASING.md` and ADR 0053:
-  major/minor from `main`, patches from `release/X.Y.x`, version derived from the catalog snapshot
-  (`./gradlew releaseVersions`, convention plugin `bikesched.release`), changelog and GitHub Release
-  by JReleaser's Gradle plugin (configured in `bikesched.release`; JGit is excluded from Spotless,
-  which then uses fixed LF line endings, because JReleaser needs JGit 5).
+- Releases: `.github/workflows/release.yml` (manual) cuts them, see `RELEASING.md` and ADRs 0053
+  and 0069: major/minor from `main`, patches from `release/X.Y.x`, version derived from the catalog
+  snapshot (`./gradlew releaseVersions`, convention plugin `bikesched.release`), published to Maven
+  Central (staging repository plus `jreleaserDeploy`, signed in memory), GitHub Packages or both
+  (input `publish-to`), changelog and GitHub Release by JReleaser's Gradle plugin (configured in
+  `bikesched.release`; JGit is excluded from Spotless, which then uses fixed LF line endings,
+  because JReleaser needs JGit 5).
   The GitHub Releases are the changelog (no `CHANGELOG.md`). `.github/workflows/pr-title.yml`
   checks pull request titles are Conventional Commits. Never edit the version in the catalog by
   hand.

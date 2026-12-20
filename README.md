@@ -206,13 +206,17 @@ All dependency and tool versions are managed in `gradle/libs.versions.toml`.
 
 ## Releases and snapshots
 
-Releases (see the [GitHub Releases](https://github.com/bikesched/bikesched/releases)) and the snapshots of `main` and the release branches
-are published to GitHub Packages: `org.bikesched:bikesched-core`, `bikesched-jackson`,
-`bikesched-kotlin`, `bikesched-annotations`, `bikesched-cron`, `bikesched-micrometer`,
-`bikesched-spring-boot-starter`, `bikesched-admin`, `bikesched-admin-shaded` and `bikesched-test`,
-all with the same version (`0.4.0-SNAPSHOT` on this branch). Reading from GitHub Packages requires a
-GitHub token with the `read:packages` scope, even for public packages. How releases are cut:
-[RELEASING.md](RELEASING.md).
+Releases (see the [GitHub Releases](https://github.com/bikesched/bikesched/releases)) and the
+snapshots of `main` and the release branches are published to GitHub Packages:
+`org.bikesched:bikesched-core`, `bikesched-jackson`, `bikesched-kotlin`, `bikesched-annotations`,
+`bikesched-cron`, `bikesched-micrometer`, `bikesched-spring-boot-starter`, `bikesched-admin`,
+`bikesched-admin-shaded` and `bikesched-test`, all with the same version (`0.4.0-SNAPSHOT` on this
+branch). Reading from GitHub Packages requires a GitHub token with the `read:packages` scope, even
+for public packages. How releases are cut: [RELEASING.md](RELEASING.md).
+
+Releases may also be on Maven Central
+([org.bikesched](https://central.sonatype.com/namespace/org.bikesched) lists them). A release
+found there needs only `mavenCentral()`, no extra repository and no token.
 
 ```kotlin
 repositories {

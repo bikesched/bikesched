@@ -79,3 +79,4 @@ format of Michael Nygard (Status, Context, Decision, Consequences), see
 | [0066](0066-child-job-batches-with-held-items.md) | Child job batches with held items | Accepted |
 | [0067](0067-result-types-on-typed-jobs.md) | Result types on typed jobs | Accepted |
 | [0068](0068-schema-performance-review.md) | Schema performance review: null deadlines, indexes and column order | Accepted |
+| [0069](0069-releases-on-maven-central.md) | Releases on Maven Central | Accepted |

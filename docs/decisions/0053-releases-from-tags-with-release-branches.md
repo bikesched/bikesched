@@ -9,7 +9,8 @@ Date: 2026-10-21
 
 ## Status
 
-Accepted
+Accepted; where releases are published is superseded by
+[ADR 0069](0069-releases-on-maven-central.md)
 
 ## Context
 
