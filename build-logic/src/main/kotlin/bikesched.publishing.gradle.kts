@@ -1,6 +1,10 @@
 // Publishing of the library modules (applied by bikesched.java-library and bikesched.kotlin-library):
-// one Maven publication with the jar, sources and Javadoc jars, published to GitHub Packages with
-// `./gradlew publishAllPublicationsToGitHubPackagesRepository`.
+// one Maven publication with the jar, sources and Javadoc jars, published
+//
+// - to GitHub Packages with `./gradlew publishAllPublicationsToGitHubPackagesRepository`,
+// - to Maven Central in two steps: `./gradlew publishAllPublicationsToStagingRepository` writes
+//   all modules to build/staging-deploy in the root project, `./gradlew jreleaserDeploy` signs and
+//   uploads them (bikesched.release).
 //
 // Credentials come from the Gradle properties GitHubPackagesUsername and GitHubPackagesPassword
 // (named after the repository, case-sensitive), e.g. via the environment variables
@@ -45,6 +49,10 @@ publishing {
             name = "GitHubPackages"
             url = uri("https://maven.pkg.github.com/bikesched/bikesched")
             credentials(PasswordCredentials::class)
+        }
+        maven {
+            name = "Staging"
+            url = uri(rootProject.layout.buildDirectory.dir("staging-deploy"))
         }
     }
 }

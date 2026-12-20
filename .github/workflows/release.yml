@@ -1,5 +1,6 @@
-# Cuts a release (RELEASING.md, ADR 0053). Started by hand from the Actions tab: "Use workflow from"
-# picks the branch (default main), the inputs pick the release type and a dry run.
+# Cuts a release (RELEASING.md, ADR 0053, ADR 0069). Started by hand from the Actions tab: "Use
+# workflow from" picks the branch (default main), the inputs pick the release type, where to
+# publish (Maven Central, GitHub Packages or both) and a dry run.
 #
 # - main: major or minor. Tags the release, creates its maintenance branch release/X.Y.x and moves
 #   main on to the next minor snapshot.
@@ -7,12 +8,13 @@
 #
 # The version is never typed: the catalog holds the branch's next version as a snapshot, and
 # `./gradlew releaseVersions` derives the release from it. The release is built with
-# -PreleaseVersion (no release commit), published to GitHub Packages, tagged, and JReleaser
-# (Gradle plugin, configured in bikesched.release) creates the GitHub Release with the changelog,
-# the only place it is kept. The tag, the release branch and the version bumps are pushed by this
-# workflow directly with the deploy key in the secret RELEASE_DEPLOY_KEY, which the rulesets on
-# main, release/** and v* tags let bypass them. Unlike GITHUB_TOKEN pushes, these pushes start the
-# build of the new snapshots and the website deploy.
+# -PreleaseVersion (no release commit), published, tagged, and JReleaser (Gradle plugin,
+# configured in bikesched.release) creates the GitHub Release with the changelog, the only place
+# it is kept. JReleaser also signs the Maven Central upload and waits until Central published it.
+# The tag, the release branch and the version bumps are pushed by this workflow directly with the
+# deploy key in the secret RELEASE_DEPLOY_KEY, which the rulesets on main, release/** and v* tags
+# let bypass them. Unlike GITHUB_TOKEN pushes, these pushes start the build of the new snapshots
+# and the website deploy.
 #
 # The `release` job runs in the `release` environment: configure required reviewers there to
 # approve each release after looking at the changelog the `prepare` job shows.
@@ -31,6 +33,11 @@ on:
         type: choice
         options: [minor, major, patch]
         default: minor
+      publish-to:
+        description: 'Where to publish the release'
+        type: choice
+        options: [github-packages, maven-central, both]
+        default: github-packages
       dry-run:
         description: 'Dry run: only show the version and the changelog, release nothing'
         type: boolean
@@ -134,11 +141,14 @@ jobs:
           TYPE: ${{ inputs.type }}
           VERSION: ${{ steps.versions.outputs.version }}
           PREVIOUS: ${{ steps.previous.outputs.tag }}
+          PUBLISH_TO: ${{ inputs.publish-to }}
         run: |
           {
             echo "# bikesched $VERSION ($TYPE release from ${GITHUB_REF_NAME})"
             echo
             echo "Previous release: ${PREVIOUS:-none}"
+            echo
+            echo "Published to: $PUBLISH_TO"
             echo
             cat build/jreleaser/release/CHANGELOG.md
           } >> "$GITHUB_STEP_SUMMARY"
@@ -160,18 +170,36 @@ jobs:
       RELEASE_BRANCH: ${{ needs.prepare.outputs.release-branch }}
       RELEASE_BRANCH_SNAPSHOT: ${{ needs.prepare.outputs.release-branch-snapshot }}
       PREVIOUS_TAG: ${{ needs.prepare.outputs.previous-tag }}
+      MAVEN_CENTRAL: ${{ inputs.publish-to != 'github-packages' }}
+      GITHUB_PACKAGES: ${{ inputs.publish-to != 'maven-central' }}
 
     steps:
-      # Without the key, checkout falls back to GITHUB_TOKEN, whose pushes the rulesets reject:
-      # fail before anything is published.
-      - name: Check deploy key
+      # Without the deploy key, checkout falls back to GITHUB_TOKEN, whose pushes the rulesets
+      # reject; without the key and token for Maven Central, JReleaser cannot sign or upload. Fail
+      # before anything is published.
+      - name: Check secrets
         env:
           RELEASE_DEPLOY_KEY: ${{ secrets.RELEASE_DEPLOY_KEY }}
+          JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
+          JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
+          JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
         run: |
-          if [ -z "$RELEASE_DEPLOY_KEY" ]; then
-            echo "::error::Secret RELEASE_DEPLOY_KEY is missing in the release environment (RELEASING.md, Setup)"
-            exit 1
+          required=RELEASE_DEPLOY_KEY
+          if [ "$MAVEN_CENTRAL" = true ]; then
+            required="$required JRELEASER_GPG_SECRET_KEY JRELEASER_GPG_PUBLIC_KEY"
+            required="$required JRELEASER_GPG_PASSPHRASE JRELEASER_MAVENCENTRAL_USERNAME"
+            required="$required JRELEASER_MAVENCENTRAL_PASSWORD"
           fi
+          missing=0
+          for name in $required; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is missing in the release environment (RELEASING.md, Setup)"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - uses: actions/checkout@v7
         with:
@@ -195,10 +223,14 @@ jobs:
 
       # On a re-run: what an earlier attempt of this job completed. The tag is pushed only after
       # publishing succeeded; a branch is done once its catalog has the snapshot it moves on to.
+      # Maven Central is asked directly: a release there is permanent, and its deployments are
+      # published as a whole, so bikesched-core stands for all modules.
       - name: Find completed steps
         id: done
         env:
           GH_TOKEN: ${{ github.token }}
+          JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
         run: |
           tagged=$(git ls-remote --tags origin "refs/tags/v$VERSION^{}" | cut -f1)
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
@@ -218,6 +250,14 @@ jobs:
               echo "branch=$(yes bumped "$GITHUB_REF_NAME" "$NEXT_SNAPSHOT")"
             fi
             echo "main=$(yes bumped main "$NEXT_SNAPSHOT")"
+            if [ "$MAVEN_CENTRAL" = true ] && [ -z "$tagged" ]; then
+              token=$(printf '%s:%s' "$JRELEASER_MAVENCENTRAL_USERNAME" \
+                "$JRELEASER_MAVENCENTRAL_PASSWORD" | base64 -w0)
+              published=$(curl -fsS -H "Authorization: Bearer $token" \
+                "https://central.sonatype.com/api/v1/publisher/published?namespace=org.bikesched&name=bikesched-core&version=$VERSION" \
+                | jq -r .published)
+              echo "maven-central=$published"
+            fi
           } | tee -a "$GITHUB_OUTPUT"
 
       - name: Build
@@ -226,11 +266,30 @@ jobs:
           ./gradlew build -PreleaseVersion="$VERSION" -PtestJavaVersion=21
           -Porg.gradle.java.installations.fromEnv=JAVA_HOME_21_X64
 
+      # First Maven Central, which validates the whole upload (signatures, POMs, sources and Javadoc
+      # jars) before publishing any of it: a failed validation publishes nothing. JReleaser signs
+      # the modules in build/staging-deploy, uploads them as one deployment and waits until Central
+      # published it.
+      - name: Publish to Maven Central
+        if: >-
+          steps.done.outputs.tagged != 'true' && env.MAVEN_CENTRAL == 'true'
+          && steps.done.outputs.maven-central != 'true'
+        env:
+          JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
+          JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
+          JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
+        run: |
+          ./gradlew publishAllPublicationsToStagingRepository -PreleaseVersion="$VERSION"
+          ./gradlew jreleaserDeploy -PreleaseVersion="$VERSION"
+
       # GitHub Packages rejects a version that exists already, so a failed release cannot replace
       # published artifacts. If publishing fails halfway, delete the versions it uploaded (repository
       # Packages) before re-running.
       - name: Publish to GitHub Packages
-        if: steps.done.outputs.tagged != 'true'
+        if: steps.done.outputs.tagged != 'true' && env.GITHUB_PACKAGES == 'true'
         run: ./gradlew publishAllPublicationsToGitHubPackagesRepository -PreleaseVersion="$VERSION"
         env:
           ORG_GRADLE_PROJECT_GitHubPackagesUsername: ${{ github.actor }}

@@ -28,6 +28,10 @@ brings the PostgreSQL JDBC driver and `slf4j-api` along.
 > [GitHub Releases](https://github.com/bikesched/bikesched/releases) list the releases.
 > Releases and snapshots are published to GitHub Packages, which needs a GitHub token with the
 > `read:packages` scope even for public packages, hence the repository blocks below.
+> Releases may also be on Maven Central
+> ([org.bikesched](https://central.sonatype.com/namespace/org.bikesched) lists them): for a
+> release found there, `mavenCentral()` (Gradle) or no repository block at all (Maven) is enough,
+> and no token is needed.
 
 Gradle (Kotlin DSL), with the token in the Gradle properties `gpr.user` and `gpr.token` (e.g. in
 `~/.gradle/gradle.properties`):
