@@ -45,7 +45,8 @@ bikesched.registerJobHandler("fulfil-order", job -> {
 - Deadlock detection (§4.10).
 - Starting children from compensations (like publishing events from them, deferred).
 - Starting a child in the caller's transaction (`connection(…)`): the parent's step transaction
-  is the transaction.
+  is the transaction. Added later
+  ([issue 125](https://github.com/bikesched/bikesched/issues/125)): `StepJobBuilder.connection`.
 - Blocking waits for a job from outside a job (`bikesched.awaitJob(id)`): callers poll `findJob`,
   which now returns the result.
 - Results from annotated handlers (`@JobHandler` methods returning a value) and the Spring
@@ -102,8 +103,8 @@ job is suspended at that step.
 `Job.newJob(type)` / `newJob(JobType<T>)` return a `StepJobBuilder<P>` (extends `JobSettings`, the
 settings shared by all job builders): `payload`, `priority`, `maxAttempts`, `timeout`, plus `stepName(…)` and
 `compensateWith(…)`, ending in `schedule()`, `schedule(Instant)`, `schedule(Duration)`, which
-return the child's id. It has no `connection(…)` and no `schedule(Recurrence)`: children are never
-recurring, enforced at compile time. It has no `handler(…)` either (see §10).
+return the child's id. It has no `schedule(Recurrence)`: children are never recurring, enforced at
+compile time (`connection(…)` was added later, see §3). It has no `handler(…)` either (see §10).
 
 - One transaction, fenced by the job lock (`StepStore.requireJobLock`): insert the child with
   `parent_job_id` = the parent, insert the step `WAITING` with `child_job_id` and `child_job_type`, record history for

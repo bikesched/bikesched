@@ -275,6 +275,130 @@ class ChildJobTest extends AbstractBikeschedTest {
   }
 
   @Test
+  void aChildStartedOnTheCallersConnectionIsStoredWhenTheCallerCommits() throws Exception {
+    var childIds = new CopyOnWriteArrayList<UUID>();
+    var visibleBeforeCommit = new AtomicReference<Long>();
+    var waitBeforeCommit = new AtomicReference<Exception>();
+    var result = new AtomicReference<String>();
+    execute("create table child_tx_orders (parent_job_id uuid primary key)");
+    try (Bikesched bikesched = testNode("node-child-tx").build()) {
+      bikesched.registerJobHandler("child-tx-child", job -> job.complete("\"done\""));
+      UUID parentId =
+          bikesched
+              .newJob("child-tx-parent")
+              .handler(
+                  job -> {
+                    UUID childId;
+                    try (var connection = dataSource.getConnection()) {
+                      connection.setAutoCommit(false);
+                      try (var insert =
+                          connection.prepareStatement(
+                              "insert into child_tx_orders values (?) on conflict do nothing")) {
+                        insert.setObject(1, job.id());
+                        insert.executeUpdate();
+                      }
+                      childId =
+                          job.newJob("child-tx-child")
+                              .stepName("child")
+                              .connection(connection)
+                              .schedule();
+                      if (childIds.isEmpty()) {
+                        visibleBeforeCommit.set(count("id = '" + childId + "'"));
+                        try {
+                          job.waitForJob(childId, String.class);
+                        } catch (IllegalArgumentException e) {
+                          waitBeforeCommit.set(e);
+                        }
+                      }
+                      connection.commit();
+                    } catch (SQLException e) {
+                      throw new IllegalStateException(e);
+                    }
+                    childIds.add(childId);
+                    result.set(job.waitForJob(childId, String.class).orElseThrow());
+                  })
+              .schedule();
+
+      awaitState(parentId, "SUCCEEDED");
+      assertThat(visibleBeforeCommit.get()).isZero();
+      assertThat(waitBeforeCommit.get()).hasMessageContaining("is not a child of job " + parentId);
+      assertThat(childIds).isNotEmpty().containsOnly(childIds.getFirst());
+      assertThat(result.get()).isEqualTo("\"done\"");
+      assertThat(count("parent_job_id = '" + parentId + "' and state = 'SUCCEEDED'")).isEqualTo(1);
+      assertThat(countSteps(parentId, "name = 'child' and type = 'CHILD_JOB'")).isEqualTo(1);
+      assertThat(countRows("child_tx_orders", "parent_job_id = '" + parentId + "'")).isEqualTo(1);
+    } finally {
+      execute("drop table child_tx_orders");
+    }
+  }
+
+  @Test
+  void aChildStartedOnTheCallersConnectionIsGoneWhenTheCallerRollsBack() throws Exception {
+    var childIds = new CopyOnWriteArrayList<UUID>();
+    var runs = new AtomicInteger();
+    try (Bikesched bikesched = testNode("node-child-tx-rollback").build()) {
+      bikesched.registerJobHandler("child-tx-rollback-child", job -> {});
+      UUID parentId =
+          bikesched
+              .newJob("child-tx-rollback-parent")
+              .handler(
+                  job -> {
+                    try (var connection = dataSource.getConnection()) {
+                      connection.setAutoCommit(false);
+                      childIds.add(
+                          job.newJob("child-tx-rollback-child")
+                              .stepName("child")
+                              .connection(connection)
+                              .schedule());
+                      if (runs.incrementAndGet() == 1) {
+                        connection.rollback();
+                        throw new IllegalStateException("retry me");
+                      }
+                      connection.commit();
+                    } catch (SQLException e) {
+                      throw new IllegalStateException(e);
+                    }
+                  })
+              .schedule();
+
+      awaitState(parentId, "SUCCEEDED");
+      assertThat(childIds).hasSize(2).doesNotHaveDuplicates();
+      assertThat(count("id = '" + childIds.getFirst() + "'")).isZero();
+      assertThat(count("parent_job_id = '" + parentId + "'")).isEqualTo(1);
+      assertThat(count("id = '" + childIds.getLast() + "'")).isEqualTo(1);
+      assertThat(countSteps(parentId, "name = 'child' and attempts = 1")).isEqualTo(1);
+    }
+  }
+
+  @Test
+  void startingAChildOnAnAutoCommitConnectionIsRejected() throws Exception {
+    var failure = new AtomicReference<Exception>();
+    try (Bikesched bikesched = testNode("node-child-auto-commit").build()) {
+      bikesched.registerJobHandler("child-auto-commit-child", job -> {});
+      UUID parentId =
+          bikesched
+              .newJob("child-auto-commit-parent")
+              .handler(
+                  job -> {
+                    try (var connection = dataSource.getConnection()) {
+                      connection.setAutoCommit(true);
+                      job.newJob("child-auto-commit-child").connection(connection).schedule();
+                    } catch (IllegalArgumentException e) {
+                      failure.set(e);
+                    } catch (SQLException e) {
+                      throw new IllegalStateException(e);
+                    }
+                  })
+              .schedule();
+
+      awaitState(parentId, "SUCCEEDED");
+      assertThat(failure.get()).hasMessageContaining("must not be in auto-commit mode");
+      assertThat(count("parent_job_id = '" + parentId + "'")).isZero();
+      assertThat(countSteps(parentId, "type = 'CHILD_JOB'")).isZero();
+    }
+  }
+
+  @Test
   void eachWayAChildEndsReachesItsParent() throws Exception {
     List<JobResult<String>> outcomes = new CopyOnWriteArrayList<>();
     try (Bikesched bikesched = testNode("node-child-outcomes").build()) {

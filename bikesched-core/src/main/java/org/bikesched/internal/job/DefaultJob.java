@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.bikesched.internal.job;
 
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -716,12 +717,15 @@ public final class DefaultJob implements Job {
    * @param requestedStepName the step name, {@code null} for the default {@code start <name>}
    * @param child the child's attributes
    * @param compensation the step's compensation, receiving the child's id; {@code null} if none
+   * @param connection the caller's connection to store the child and the step on, {@code null} for
+   *     a transaction of their own
    * @return the child's id, the same on every run
    */
   UUID startChildJob(
       @Nullable String requestedStepName,
       NewJob child,
-      @Nullable CompensationHandler<? super UUID> compensation) {
+      @Nullable CompensationHandler<? super UUID> compensation,
+      @Nullable Connection connection) {
     String stepName =
         stepName(requestedStepName, "start " + child.name(), "Default child job step name");
     stepGuard.requireNoneRunning("start a child job as step '" + stepName + "'");
@@ -740,7 +744,10 @@ public final class DefaultJob implements Job {
       }
       var started =
           fenced(
-              () -> database.jobs().startChildJob(id, lock, stepName, child, compensation != null));
+              () ->
+                  database
+                      .jobs()
+                      .startChildJob(id, lock, stepName, child, compensation != null, connection));
       if (started.started()) {
         LOG.debug(
             "Step {} of job {} started child job {} named {}",

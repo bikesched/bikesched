@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.bikesched.internal.job;
 
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -18,6 +19,7 @@ final class DefaultStepJobBuilder<P extends @Nullable Object>
   private final DefaultJob parent;
   private @Nullable String stepName;
   private @Nullable CompensationHandler<? super UUID> compensation;
+  private @Nullable Connection connection;
 
   DefaultStepJobBuilder(
       DefaultJob parent,
@@ -48,6 +50,12 @@ final class DefaultStepJobBuilder<P extends @Nullable Object>
   }
 
   @Override
+  public StepJobBuilder<P> connection(Connection connection) {
+    this.connection = Objects.requireNonNull(connection, "connection");
+    return this;
+  }
+
+  @Override
   public UUID schedule() {
     return schedule(Instant.now());
   }
@@ -57,7 +65,7 @@ final class DefaultStepJobBuilder<P extends @Nullable Object>
     Objects.requireNonNull(at, "at");
     scheduler.requireSchedulable(name, null);
     String childReference = referenceSet ? reference : parent.reference();
-    return parent.startChildJob(stepName, newJob(at, childReference), compensation);
+    return parent.startChildJob(stepName, newJob(at, childReference), compensation, connection);
   }
 
   @Override

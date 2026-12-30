@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.bikesched.kotlin
 
+import java.sql.Connection
 import java.time.Instant
 import java.util.UUID
 import kotlin.time.Duration
@@ -27,6 +28,8 @@ import org.bikesched.job.Step
  * @param maxAttempts its maximum number of attempts; defaults to 3
  * @param timeout the maximum duration of an attempt; defaults to the node's default
  * @param reference the child's reference; defaults to this job's, see `JobSettings.reference`
+ * @param connection stores the child and its step in the caller's transaction, see
+ *   `StepJobBuilder.connection`
  * @param compensation undoes starting the child if this job is cancelled or fails permanently, e.g.
  *   cancels it; receives the child's id, see `StepJobBuilder.compensateWith`
  * @return the child's id, the same on every run of this job
@@ -44,6 +47,7 @@ public fun Job.startJob(
   maxAttempts: Int? = null,
   timeout: Duration? = null,
   reference: String? = null,
+  connection: Connection? = null,
   compensation: (suspend (step: Step, childJobId: UUID) -> Unit)? = null,
 ): UUID {
   require(at == null || delay == null) { "at and delay are mutually exclusive" }
@@ -51,6 +55,7 @@ public fun Job.startJob(
     JobOptions(payload, priority, maxAttempts, timeout, null, reference = reference)
       .applySettingsTo(newJob(name))
   stepName?.let(builder::stepName)
+  connection?.let(builder::connection)
   compensation?.let { handler ->
     builder.compensateWith { step, id -> blocking { handler(step, checkNotNull(id)) } }
   }
