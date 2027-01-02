@@ -19,7 +19,7 @@ import org.jspecify.annotations.Nullable;
 final class DefaultIdempotentJobBuilder<P extends @Nullable Object>
     extends BaseJobBuilder<IdempotentJobBuilder<P>, P> implements IdempotentJobBuilder<P> {
 
-  DefaultIdempotentJobBuilder(DefaultJobBuilder<P> settings) {
+  DefaultIdempotentJobBuilder(BaseJobBuilder<?, P> settings) {
     super(settings);
   }
 
@@ -51,6 +51,11 @@ final class DefaultIdempotentJobBuilder<P extends @Nullable Object>
   @Override
   public IdempotentJobBuilder<P> actor(Actor actor) {
     return setActor(actor);
+  }
+
+  @Override
+  public IdempotentJobBuilder<P> concurrencyKey(String key, int limit) {
+    return setConcurrencyKey(key, limit);
   }
 
   @Override

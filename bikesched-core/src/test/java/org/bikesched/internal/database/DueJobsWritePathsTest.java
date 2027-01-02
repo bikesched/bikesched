@@ -43,7 +43,8 @@ class DueJobsWritePathsTest {
           "BatchStore.ADMIT_SQL",
           "BatchStore.REQUEST_CANCEL_ITEMS_SQL",
           "BatchStore.REQUEST_CANCEL_REMAINING_SQL",
-          "BatchStore.RESUME_PARENT_SQL");
+          "BatchStore.RESUME_PARENT_SQL",
+          "ConcurrencyStore.ADMIT_SQL");
 
   /** Statements that make no job due now for other nodes, and why. */
   private static final Map<String, String> SILENT =
@@ -77,7 +78,8 @@ class DueJobsWritePathsTest {
           Map.entry("BatchStore.CANCEL_HELD_ITEM_SQL", "the held item ends without running"),
           Map.entry(
               "BatchStore.CANCEL_OLD_HELD_SQL",
-              "held items of a compensated batch end without running"));
+              "held items of a compensated batch end without running"),
+          Map.entry("ConcurrencyStore.CANCEL_HELD_SQL", "the held job ends without running"));
 
   @Test
   void everyStatementWritingJobsIsClassified() throws IllegalAccessException {
@@ -89,7 +91,8 @@ class DueJobsWritePathsTest {
           EventStore.class,
           NodeStore.class,
           HistoryStore.class,
-          BatchStore.class
+          BatchStore.class,
+          ConcurrencyStore.class
         }) {
       for (Field field : store.getDeclaredFields()) {
         if (Modifier.isStatic(field.getModifiers())
@@ -116,6 +119,6 @@ class DueJobsWritePathsTest {
           .as("%s is classified but no longer writes jobs (or was renamed)", name)
           .containsKey(name);
     }
-    assertThat(writes).hasSize(30);
+    assertThat(writes).hasSize(32);
   }
 }

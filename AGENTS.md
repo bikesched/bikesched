@@ -205,9 +205,9 @@ small SPI with a dependency-free default; concrete libraries are test dependenci
   `causedBy(…)`; a subject's own follow-ups do not. No-ops and idempotency duplicates record
   nothing.
 - JDBC only inside the stores (`JobStore`, `StepStore`, `EventStore`, `NodeStore`,
-  `HistoryStore`, and the read-only `AdminStore` across the tables), which receive a
-  `DatabaseAccess` (no reference to `Database`, which only wires them). Statements go through the
-  `Sql` handle: `one`/`list`/`update`/`execute`, `Sql.Row` getters,
+  `HistoryStore`, `BatchStore`, `ConcurrencyStore`, and the read-only `AdminStore` across the
+  tables), which receive a `DatabaseAccess` (no reference to `Database`, which only wires them).
+  Statements go through the `Sql` handle: `one`/`list`/`update`/`execute`, `Sql.Row` getters,
   `Sql.millis/seconds/timestamp/typed/array` for durations, typed nulls and arrays. No
   `PreparedStatement`, `ResultSet` or `catch (SQLException)` in stores.
 - `access.withConnection(db -> …, e -> new BikeschedException("… failed", e))`, `inTransaction`,

@@ -24,6 +24,7 @@ import org.jspecify.annotations.Nullable;
  * @param idempotencyKey unique per job name while the job exists: scheduling a job with the key of
  *     an existing one returns that job; {@code null} for none
  * @param reference the external entity the job is about (not unique), {@code null} for none
+ * @param concurrencyKey limits how many jobs of the key run at a time, {@code null} for none
  * @param actor the user scheduling the job (or registering the recurring job), named on its {@code
  *     SCHEDULED} or {@code MOVED} history entry; {@code null} for the code path's actor
  */
@@ -38,9 +39,10 @@ public record NewJob(
     @Nullable Instant plannedRunAt,
     @Nullable String idempotencyKey,
     @Nullable String reference,
+    @Nullable ConcurrencyKey concurrencyKey,
     @Nullable Actor actor) {
 
-  /** A job without a user. */
+  /** A job without concurrency key and user. */
   public NewJob(
       String name,
       @Nullable String payload,
@@ -63,6 +65,7 @@ public record NewJob(
         plannedRunAt,
         idempotencyKey,
         reference,
+        null,
         null);
   }
 
@@ -87,6 +90,7 @@ public record NewJob(
         plannedRunAt,
         null,
         null,
+        null,
         null);
   }
 
@@ -98,7 +102,19 @@ public record NewJob(
       int priority,
       int maxAttempts,
       @Nullable Duration timeout) {
-    this(name, payload, scheduledAt, priority, maxAttempts, timeout, null, null, null, null, null);
+    this(
+        name,
+        payload,
+        scheduledAt,
+        priority,
+        maxAttempts,
+        timeout,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null);
   }
 
   /** This job named as scheduled by the given user, or as it is for {@code null}. */
@@ -114,6 +130,7 @@ public record NewJob(
         plannedRunAt,
         idempotencyKey,
         reference,
+        concurrencyKey,
         actor);
   }
 }

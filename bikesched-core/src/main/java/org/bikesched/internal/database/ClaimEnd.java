@@ -28,7 +28,10 @@ public record ClaimEnd(
   /** What follows in the same transaction once a job ended in a terminal state. */
   public sealed interface FollowUp {
 
-    /** Nothing: a one-off job, or an occurrence whose next run is not known on this node. */
+    /**
+     * Nothing: a one-off job without a concurrency key, or an occurrence whose next run is not
+     * known on this node.
+     */
     record None() implements FollowUp {}
 
     /**
@@ -39,6 +42,13 @@ public record ClaimEnd(
      *     {@code null}
      */
     record NotifyParent(UUID parentJobId, @Nullable UUID batchStepId) implements FollowUp {}
+
+    /**
+     * The job's slot goes to the next held job of its concurrency key.
+     *
+     * @param concurrencyKey the key
+     */
+    record FreeSlot(String concurrencyKey) implements FollowUp {}
 
     /**
      * The next occurrence of the recurring job is inserted, unless one is pending.

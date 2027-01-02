@@ -45,8 +45,8 @@ class BatchStoreTest extends AbstractStoreTest {
                 execute(
                     "insert into bikesched_jobs (id, name, state) values (gen_random_uuid(),"
                         + " 'single', 'HELD')"))
-        .as("only items are held")
-        .hasMessageContaining("bikesched_jobs_batch_check");
+        .as("only items and jobs with a concurrency key are held")
+        .hasMessageContaining("bikesched_jobs_held_check");
   }
 
   @Test

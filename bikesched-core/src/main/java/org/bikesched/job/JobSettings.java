@@ -19,6 +19,8 @@ import org.jspecify.annotations.Nullable;
  *       {@link JobBuilder#connection(Connection)}
  *   <li>{@link IdempotentJobBuilder}: a one-off job scheduled once per idempotency key, from {@link
  *       JobBuilder#idempotencyKey(String)}
+ *   <li>{@link ConcurrencyKeyJobBuilder}: a one-off job limited by a concurrency key, from {@link
+ *       JobBuilder#concurrencyKey(String, int)}
  *   <li>{@link StepJobBuilder}: a child job started as a step of its parent, from {@link
  *       Job#newJob(String)} or {@link Job#newJob(TypedJob)}
  * </ul>

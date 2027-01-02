@@ -36,6 +36,24 @@ public interface TransactionalJobBuilder<P extends @Nullable Object>
   TransactionalJobBuilder<P> idempotencyKey(String idempotencyKey);
 
   /**
+   * Limits how many jobs with the same key run at a time, in scheduling order, see {@link
+   * JobBuilder#concurrencyKey(String, int)}.
+   *
+   * <p>The key stays locked until the caller's transaction ends. Until then, other transactions
+   * scheduling or ending jobs of the key wait, so schedule these jobs last and commit soon: a
+   * transaction that afterwards waits for one of them, e.g. by scheduling the same job without this
+   * connection, blocks itself or deadlocks. The connection must not be in auto-commit mode and must
+   * use the isolation level {@code READ COMMITTED}, PostgreSQL's default; {@code schedule} throws
+   * an {@link IllegalArgumentException} otherwise.
+   *
+   * @param key the key, shared by jobs of any name, not blank, at most 500 characters
+   * @param limit how many jobs of the key, including this one, may hold a slot, at least 1
+   * @return this builder
+   * @throws IllegalArgumentException if the key is blank or too long or the limit is below 1
+   */
+  TransactionalJobBuilder<P> concurrencyKey(String key, int limit);
+
+  /**
    * Schedules the job to run as soon as possible once the caller's transaction commits.
    *
    * @return the id of the scheduled job, or of the existing job with the idempotency key

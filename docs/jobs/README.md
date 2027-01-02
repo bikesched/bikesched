@@ -132,6 +132,62 @@ UUID id = bikesched.newJob("process-payment")
 
 Events have the same option, see [Idempotency keys](../multi-step-jobs/events.md#idempotency-keys).
 
+### Concurrency keys
+
+Some jobs must not run at the same time, e.g. two changes to one account. Jobs with the same
+concurrency key are limited, across all nodes, and get their turn in the order they were scheduled:
+
+```java
+bikesched.newJob("apply-change")
+        .payload(change)
+        .concurrencyKey("account-" + accountId, 1)   // one after another
+        .schedule();
+
+bikesched.newJob("sync-crm")
+        .concurrencyKey("crm", 3)                     // at most three at a time
+        .schedule();
+```
+
+In Kotlin, pass `concurrencyKey = ConcurrencyKey("crm", 3)` to
+[`createJob`](../integrations/kotlin.md).
+
+- A job holds a slot of its key until it ends in whatever state, also while it sleeps, waits or is
+  retried. Jobs scheduled while `limit` jobs hold a slot are `HELD`. When a job ends, the next held
+  one takes its slot.
+- Held jobs get a slot strictly in scheduling order. A delayed job (`schedule(Duration)`) occupies
+  its slot before it is due, and with a limit of 1 blocks the key until it ended. `priority` does
+  not move a job ahead; with a limit above 1, it decides which of the due jobs holding a slot starts
+  first.
+- A job that never ends blocks its slot. Set a [timeout](#timeouts) and timeouts for waits, or
+  [cancel](#cancellation) the job.
+- Jobs of different names share a key. Prefix it with the job name for a key of its own. Keys have
+  the same length limits as [idempotency keys](#idempotency-keys).
+- Use the same limit for all jobs of a key. Each job follows the limit it was scheduled with: it
+  gets a slot once fewer jobs than that hold one. A changed limit applies to jobs scheduled from
+  then on.
+- [Retrying](#failures-and-retries) a failed job puts it at the back of the line. A held job that is
+  cancelled ends right away.
+- `.connection(connection)` and `.idempotencyKey(…)` work before or after `concurrencyKey`.
+- A job abandoned by its [hard timeout](#timeouts) frees its slot when it fails for good, although
+  its handler may still be running.
+- Recurring jobs and child jobs have no concurrency key. A recurring job can schedule a job with a
+  key from its handler.
+
+In your own transaction, the key stays locked until you commit, and nobody else can schedule or end
+a job of the key. Therefore:
+
+- Schedule these jobs last, and commit soon. A job that ends meanwhile waits with its connection; if
+  it waits longer than `statementTimeout`, its outcome may not be recorded and it runs again. Many
+  such waits can use up a small connection pool, also for the node's heartbeat.
+- Commit after about a thousand different keys. Each key is a lock until the commit, and
+  PostgreSQL's lock table, shared by all sessions, is limited (`max_locks_per_transaction`).
+- Locking an event or a further key in the same transaction (by publishing it or scheduling another
+  job) can deadlock with a job or transaction locking the same things in another order. PostgreSQL
+  then rolls one of them back. Scheduling these jobs last, and those of several keys in the same
+  order everywhere, avoids nearly all of it.
+- The connection must use `READ COMMITTED`, PostgreSQL's default, and no auto-commit; otherwise
+  `schedule` throws an `IllegalArgumentException`.
+
 ### References
 
 A job is usually about something outside bikesched: an order, a payment, a customer. A reference
@@ -354,9 +410,9 @@ boolean cancelled = bikesched.cancel(jobId, "order withdrawn");   // false if it
 
 The next node claiming the job cancels it instead of running its handler: right away if it is
 scheduled or waiting for an event, after its current attempt if it is running (unless that attempt
-completes it). Its unfinished steps, e.g. a wait for an event, become `CANCELLED` and no longer
-receive events; completed steps are kept. Steps with a compensation are undone first, see
-[Compensation](../multi-step-jobs/steps.md#compensation).
+completes it). A `HELD` job ends at once. The job's unfinished steps, e.g. a wait for an event,
+become `CANCELLED` and no longer receive events; completed steps are kept. Steps with a compensation
+are undone first, see [Compensation](../multi-step-jobs/steps.md#compensation).
 
 ## History
 
@@ -446,6 +502,8 @@ A job that waited for an event and was retried once could show (step names and s
 - A [batch](../multi-step-jobs/child-jobs.md#batches) records `BATCH_STARTED` and `BATCH_ENDED`
   on its step (`batch` with `items`, `parallelism`, `failFast` and `failedFast`) and `HELD` and
   `ADMITTED` on its items; an item's `job` object carries its `batchKey`.
+- A job waiting for a slot of its [concurrency key](#concurrency-keys) records `HELD` instead of
+  `SCHEDULED`, and `ADMITTED` once it gets one, caused by the job that made room.
 - Also recorded: cancellations, compensation (`COMPENSATING`, failed compensations,
   `COMPENSATED` steps), failure handlers (`FAILING`, their runs and failures, steps `RESOLVED` by
   their failure handler), jobs `RELEASED` by a stopping node or from a dead node (`reason`),

@@ -30,7 +30,8 @@ import org.jspecify.annotations.Nullable;
  * #schedule(Recurrence)}). {@link #connection(Connection)} continues with a {@link
  * TransactionalJobBuilder} storing a one-off job in the caller's transaction; it keeps the settings
  * made so far. {@link #idempotencyKey(String)} continues with an {@link IdempotentJobBuilder},
- * which schedules a one-off job only once per key.
+ * which schedules a one-off job only once per key, {@link #concurrencyKey(String, int)} with a
+ * {@link ConcurrencyKeyJobBuilder}, which limits how many jobs of a key run at a time.
  *
  * <p>Every one-off {@code schedule} call stores a new job, so a builder can be reused to schedule
  * several jobs with the same settings. Not thread-safe.
@@ -80,6 +81,36 @@ public interface JobBuilder<P extends @Nullable Object>
    * @throws IllegalArgumentException if the key is blank or too long
    */
   IdempotentJobBuilder<P> idempotencyKey(String idempotencyKey);
+
+  /**
+   * Continues with a one-off job that has a concurrency key: across all nodes, at most {@code
+   * limit} jobs with the same key run at a time, in the order they were scheduled. With a limit of
+   * 1, they run one after another.
+   *
+   * <pre>{@code
+   * bikesched.newJob("apply-change")
+   *     .payload(change)
+   *     .concurrencyKey("account-" + accountId, 1)
+   *     .schedule();
+   * }</pre>
+   *
+   * <p>A job holds a slot of its key until it ends in whatever state: also before it is due, while
+   * it sleeps or waits and between attempts. A job scheduled while {@code limit} jobs hold a slot,
+   * or others wait for one, is {@link JobState#HELD HELD}. Held jobs get a slot in the order they
+   * were scheduled, whatever their {@link #priority(int) priority}; with a limit above 1, the
+   * priority decides which of the due jobs holding a slot is claimed first. A retried failed job
+   * goes to the back.
+   *
+   * <p>Jobs of different names share a key; prefix it with the job name for a key of its own. Use
+   * the same limit for all jobs of a key: each job follows the limit it was scheduled with, so a
+   * changed limit applies to the jobs scheduled from then on.
+   *
+   * @param key the key, shared by jobs of any name, not blank, at most 500 characters
+   * @param limit how many jobs of the key, including this one, may hold a slot, at least 1
+   * @return a builder with the settings made so far
+   * @throws IllegalArgumentException if the key is blank or too long or the limit is below 1
+   */
+  ConcurrencyKeyJobBuilder<P> concurrencyKey(String key, int limit);
 
   /**
    * Schedules the job to run as soon as possible.

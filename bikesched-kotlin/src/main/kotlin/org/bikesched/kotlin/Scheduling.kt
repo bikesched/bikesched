@@ -138,6 +138,9 @@ public fun Bikesched.handleJobFailures(
  * @param connection stores the job in the caller's transaction, see `JobBuilder.connection`
  * @param idempotencyKey while a job of this name has the key, returns its id instead of scheduling
  *   another one, see `JobBuilder.idempotencyKey`
+ * @param concurrencyKey limits how many jobs with the same key run at a time, in scheduling order,
+ *   see `JobBuilder.concurrencyKey` and, with a [connection],
+ *   `TransactionalJobBuilder.concurrencyKey`
  * @param reference the external entity the job is about, e.g. an order id, see
  *   `JobSettings.reference`
  * @param actor the user scheduling the job, named on its history entry, see
@@ -159,6 +162,7 @@ public fun Bikesched.createJob(
   timeout: Duration? = null,
   connection: Connection? = null,
   idempotencyKey: String? = null,
+  concurrencyKey: ConcurrencyKey? = null,
   reference: String? = null,
   actor: Actor? = null,
   onFailure: (suspend FailedJob.() -> Unit)? = null,
@@ -181,6 +185,7 @@ public fun Bikesched.createJob(
     delay,
     connection,
     idempotencyKey,
+    concurrencyKey,
   )
 
 /**
@@ -209,6 +214,7 @@ public inline fun <reified T : Any> Bikesched.createJob(
   timeout: Duration? = null,
   connection: Connection? = null,
   idempotencyKey: String? = null,
+  concurrencyKey: ConcurrencyKey? = null,
   reference: String? = null,
   actor: Actor? = null,
   noinline onFailure: (suspend FailedJob.(payload: T) -> Unit)? = null,
@@ -231,6 +237,7 @@ public inline fun <reified T : Any> Bikesched.createJob(
     delay,
     connection,
     idempotencyKey,
+    concurrencyKey,
   )
 
 /**
@@ -258,6 +265,7 @@ public fun <T : Any> Bikesched.createJob(
   timeout: Duration? = null,
   connection: Connection? = null,
   idempotencyKey: String? = null,
+  concurrencyKey: ConcurrencyKey? = null,
   reference: String? = null,
   actor: Actor? = null,
   onFailure: (suspend FailedJob.(payload: T) -> Unit)? = null,
@@ -288,7 +296,7 @@ public fun <T : Any> Bikesched.createJob(
         }
       )
   }
-  return scheduleOneOff(builder, at, delay, connection, idempotencyKey)
+  return scheduleOneOff(builder, at, delay, connection, idempotencyKey, concurrencyKey)
 }
 
 /**
@@ -499,6 +507,7 @@ internal fun scheduleJob(
   delay: Duration?,
   connection: Connection?,
   idempotencyKey: String?,
+  concurrencyKey: ConcurrencyKey?,
 ): UUID {
   require(at == null || delay == null) { "at and delay are mutually exclusive" }
   return scheduleOneOff(
@@ -507,20 +516,23 @@ internal fun scheduleJob(
     delay,
     connection,
     idempotencyKey,
+    concurrencyKey,
   )
 }
 
-/** Schedules a one-off job, in the caller's transaction and with an idempotency key if given. */
+/** Schedules a one-off job, in the caller's transaction and with the keys if given. */
 private fun <P> scheduleOneOff(
   builder: JobBuilder<P>,
   at: Instant?,
   delay: Duration?,
   connection: Connection?,
   idempotencyKey: String?,
+  concurrencyKey: ConcurrencyKey?,
 ): UUID {
   if (connection != null) {
     var transactional = builder.connection(connection)
     idempotencyKey?.let { transactional = transactional.idempotencyKey(it) }
+    concurrencyKey?.let { transactional = transactional.concurrencyKey(it.key, it.limit) }
     return when {
       at != null -> transactional.schedule(at)
       delay != null -> transactional.schedule(delay.toJavaDuration())
@@ -528,11 +540,20 @@ private fun <P> scheduleOneOff(
     }
   }
   if (idempotencyKey != null) {
-    val idempotent = builder.idempotencyKey(idempotencyKey)
+    var idempotent = builder.idempotencyKey(idempotencyKey)
+    concurrencyKey?.let { idempotent = idempotent.concurrencyKey(it.key, it.limit) }
     return when {
       at != null -> idempotent.schedule(at)
       delay != null -> idempotent.schedule(delay.toJavaDuration())
       else -> idempotent.schedule()
+    }
+  }
+  if (concurrencyKey != null) {
+    val limited = builder.concurrencyKey(concurrencyKey.key, concurrencyKey.limit)
+    return when {
+      at != null -> limited.schedule(at)
+      delay != null -> limited.schedule(delay.toJavaDuration())
+      else -> limited.schedule()
     }
   }
   return when {

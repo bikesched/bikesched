@@ -61,6 +61,11 @@ final class DefaultTransactionalJobBuilder<P extends @Nullable Object>
   }
 
   @Override
+  public TransactionalJobBuilder<P> concurrencyKey(String key, int limit) {
+    return setConcurrencyKey(key, limit);
+  }
+
+  @Override
   public UUID schedule() {
     return schedule(Instant.now());
   }

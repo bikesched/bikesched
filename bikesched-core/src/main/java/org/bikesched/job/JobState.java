@@ -41,8 +41,9 @@ public enum JobState {
   FAILING,
 
   /**
-   * An item of a job batch waiting for its turn: stored but not claimed until the batch's
-   * parallelism admits it, see {@link JobBatchSettings#parallelism(int)}.
+   * Waiting for its turn, stored but not claimed: an item of a job batch until the batch's {@link
+   * JobBatchSettings#parallelism(int) parallelism} admits it, or a job with a {@link
+   * JobBuilder#concurrencyKey(String, int) concurrency key} until it gets a slot.
    */
   HELD;
 

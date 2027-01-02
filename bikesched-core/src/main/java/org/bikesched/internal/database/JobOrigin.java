@@ -11,8 +11,12 @@ import org.jspecify.annotations.Nullable;
  */
 public sealed interface JobOrigin {
 
-  /** Scheduled on its own. */
-  record OneOff() implements JobOrigin {}
+  /**
+   * Scheduled on its own.
+   *
+   * @param concurrencyKey the concurrency key it holds a slot of, {@code null} for none
+   */
+  record OneOff(@Nullable String concurrencyKey) implements JobOrigin {}
 
   /**
    * Started as a step of its parent, whose step receives its outcome.
@@ -41,10 +45,13 @@ public sealed interface JobOrigin {
       @Nullable UUID batchStepId,
       @Nullable String batchKey,
       String recurrence,
-      Instant plannedRunAt) {
+      Instant plannedRunAt,
+      @Nullable String concurrencyKey) {
     if (parentJobId != null) {
       return new Child(parentJobId, batchStepId, batchKey);
     }
-    return recurrence == null ? new OneOff() : new Occurrence(recurrence, plannedRunAt);
+    return recurrence == null
+        ? new OneOff(concurrencyKey)
+        : new Occurrence(recurrence, plannedRunAt);
   }
 }

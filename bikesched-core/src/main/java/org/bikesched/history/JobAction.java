@@ -49,7 +49,7 @@ public enum JobAction implements HistoryAction {
    */
   POSTPONED,
 
-  /** Retried after it failed. */
+  /** Retried after it failed ({@code SCHEDULED}, or {@code HELD} by its concurrency key). */
   RETRIED,
 
   /** Its cancellation was requested; its state is unchanged. Data: {@code message}. */
@@ -95,10 +95,11 @@ public enum JobAction implements HistoryAction {
    */
   COMPENSATION_FAILED,
   /**
-   * Scheduled as an item of a job batch, but held until the batch's parallelism admits it ({@code
-   * HELD}). Data: {@code reference}.
+   * Scheduled, but held until the parallelism of its job batch or its concurrency key admits it
+   * ({@code HELD}). Data: {@code reference}; {@code dueAt} and {@code idempotencyKey} of a job with
+   * a concurrency key.
    */
   HELD,
-  /** A held item of a job batch admitted to run ({@code SCHEDULED}, due now). */
+  /** A held job admitted to run ({@code SCHEDULED}). Data: {@code dueAt}. */
   ADMITTED
 }

@@ -267,7 +267,8 @@ public final class BatchStore {
       "select name from bikesched_steps where job_id = ? and name = any(?::text[]) limit 1";
 
   private static final String FIND_HELD_ITEM_SQL =
-      "select batch_step_id from bikesched_jobs where id = ? and state = 'HELD'";
+      "select batch_step_id from bikesched_jobs"
+          + " where id = ? and state = 'HELD' and batch_step_id is not null";
 
   private static final String CANCEL_HELD_ITEM_SQL =
       """

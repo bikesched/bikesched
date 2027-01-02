@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.bikesched.JsonMapper;
 import org.bikesched.history.Actor;
+import org.bikesched.job.ConcurrencyKeyJobBuilder;
 import org.bikesched.job.IdempotentJobBuilder;
 import org.bikesched.job.JobBuilder;
 import org.bikesched.job.JobFailureHandler;
@@ -66,6 +67,11 @@ public final class DefaultJobBuilder<P extends @Nullable Object>
   @Override
   public IdempotentJobBuilder<P> idempotencyKey(String idempotencyKey) {
     return new DefaultIdempotentJobBuilder<>(this).setIdempotencyKey(idempotencyKey);
+  }
+
+  @Override
+  public ConcurrencyKeyJobBuilder<P> concurrencyKey(String key, int limit) {
+    return new DefaultConcurrencyKeyJobBuilder<>(this).setConcurrencyKey(key, limit);
   }
 
   @Override

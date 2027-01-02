@@ -239,6 +239,15 @@ class TextLengthTest extends AbstractBikeschedTest {
     assertThatThrownBy(
             () ->
                 execute(
+                    "insert into bikesched_jobs (id, name, concurrency_limit,"
+                        + " concurrency_position, concurrency_key)"
+                        + " values (gen_random_uuid(), 'x', 1, 1, '"
+                        + "k".repeat(501)
+                        + "')"))
+        .hasMessageContaining("bikesched_jobs_concurrency_key_check");
+    assertThatThrownBy(
+            () ->
+                execute(
                     "insert into bikesched_events (id, name, key, idempotency_key, expires_at)"
                         + " values (gen_random_uuid(), 'event', 'key', '', now())"))
         .hasMessageContaining("bikesched_events_idempotency_key_check");
