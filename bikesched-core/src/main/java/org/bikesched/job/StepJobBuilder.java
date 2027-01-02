@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package org.bikesched.job;
 
+import java.sql.Connection;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -17,12 +18,13 @@ import org.jspecify.annotations.Nullable;
  * }</pre>
  *
  * <p>The first run of the parent's handler stores the child and the step in one transaction; later
- * runs find the step and return the same child's id without scheduling again. Children are never
- * recurring and never stored in the caller's transaction: this builder has neither {@code
- * schedule(Recurrence)} nor {@code connection(…)}. It has no {@code handler(…)} either: a child
- * connects to a job name whose handler is registered on the parent's node, or to a {@linkplain
- * org.bikesched.BikeschedBuilder#remoteJobNames(String...) remote job name} another node handles;
- * code that runs inline belongs in a step ({@link Job#newStep(String, Class)}). Not thread-safe.
+ * runs find the step and return the same child's id without scheduling again. With {@link
+ * #connection(Connection)}, the child and the step are stored in the caller's transaction instead.
+ * Children are never recurring: this builder has no {@code schedule(Recurrence)}. It has no {@code
+ * handler(…)} either: a child connects to a job name whose handler is registered on the parent's
+ * node, or to a {@linkplain org.bikesched.BikeschedBuilder#remoteJobNames(String...) remote job
+ * name} another node handles; code that runs inline belongs in a step ({@link Job#newStep(String,
+ * Class)}). Not thread-safe.
  *
  * @param <P> the payload type: {@code Object} for a job name given as a string, the payload class
  *     of a {@link TypedJob}
@@ -50,6 +52,38 @@ public interface StepJobBuilder<P extends @Nullable Object>
    * @return this builder
    */
   StepJobBuilder<P> compensateWith(CompensationHandler<? super UUID> compensation);
+
+  /**
+   * Stores the child and the step starting it using the given connection, as part of the caller's
+   * transaction (default: a transaction of their own, committed right away), like {@link
+   * JobBuilder#connection(Connection)}. A handler writing a row and starting a child for it then
+   * commits both or neither:
+   *
+   * <pre>{@code
+   * try (Connection connection = dataSource.getConnection()) {
+   *     connection.setAutoCommit(false);
+   *     insertShipment(connection, shipment);
+   *     job.newJob("ship").payload(shipment).connection(connection).schedule();
+   *     connection.commit();   // shipment, child and step are stored together, or not at all
+   * }
+   * }</pre>
+   *
+   * <p>bikesched only executes its statements on the connection: it does not commit, roll back,
+   * close it or change its auto-commit mode. The connection must not be in auto-commit mode
+   * (starting the child then throws an {@link IllegalArgumentException}) and must point to the
+   * database (and schema) bikesched uses. The parent's row stays locked until the transaction ends,
+   * so keep it short. Until the caller commits, the child does not run, and the parent cannot wait
+   * for it: commit before {@link Job#waitForJob(UUID, Class)}. If the caller rolls back, neither
+   * the child nor the step exists, and a later run of the parent starts the child again: let the
+   * attempt fail after a rollback rather than continuing without the child. A later run that finds
+   * the step returns its child and writes nothing. If starting the child fails with a {@link
+   * BikeschedException}, PostgreSQL aborts the caller's transaction, which then has to be rolled
+   * back.
+   *
+   * @param connection the caller's connection
+   * @return this builder
+   */
+  StepJobBuilder<P> connection(Connection connection);
 
   /**
    * Starts the child as soon as possible, unless an earlier run of the parent started it already.

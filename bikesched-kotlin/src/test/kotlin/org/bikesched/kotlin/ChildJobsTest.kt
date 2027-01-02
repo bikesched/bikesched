@@ -53,6 +53,36 @@ class ChildJobsTest {
   }
 
   @Test
+  fun `a child started on the caller's connection follows its commit or rollback`() {
+    val parent = unique("tx-parent")
+    val child = unique("tx-child")
+    val childIds = CopyOnWriteArrayList<UUID>()
+
+    testNode("child-jobs-tx").use { bikesched ->
+      bikesched.handleJobs(child) {}
+      bikesched.handleJobs(parent) {
+        TestDatabase.dataSource.connection.use { connection ->
+          connection.autoCommit = false
+          childIds += startJob(name = child, stepName = "child", connection = connection)
+          if (childIds.size == 1) {
+            connection.rollback()
+            throw IllegalStateException("retry me")
+          }
+          connection.commit()
+        }
+      }
+      val jobId = bikesched.createJob(name = parent)
+
+      await().untilAsserted {
+        assertThat(bikesched.findJobOrNull(jobId)?.state()).isEqualTo(JobState.SUCCEEDED)
+      }
+      assertThat(childIds).hasSize(2).doesNotHaveDuplicates()
+      assertThat(bikesched.findJobOrNull(childIds.first())).isNull()
+      assertThat(bikesched.findJobOrNull(childIds.last())?.parentJobId()).isEqualTo(jobId)
+    }
+  }
+
+  @Test
   fun `awaiting with a timeout returns TimedOut`() {
     val parent = unique("impatient")
     val slow = unique("slow")

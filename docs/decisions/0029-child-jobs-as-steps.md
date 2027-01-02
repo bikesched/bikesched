@@ -38,12 +38,12 @@ Alternatives considered:
 
 - `Job.complete(result)` sets a job's result as a flag read after the handler; it is stored in
   `bikesched_jobs.result` only in the transaction ending the job `SUCCEEDED`.
-- `Job.newJob(type)` returns a `StepJobBuilder` (no `connection(…)`, no `schedule(Recurrence)`, no
-  `handler(…)`: children connect job types registered on their own, inline code is a step)
-  that stores the child (`parent_job_id`) and a `CHILD_JOB` step of the parent in one transaction
-  fenced by the parent's lock. The step is `WAITING` until the child ends; every terminal path of
-  a child completes it in the child's transaction (`SUCCEEDED` with `child_state`, `result`,
-  `last_error`) and makes a waiting parent due.
+- `Job.newJob(type)` returns a `StepJobBuilder` (no `schedule(Recurrence)`, no `handler(…)`:
+  children connect job types registered on their own, inline code is a step) that stores the
+  child (`parent_job_id`) and a `CHILD_JOB` step of the parent in one transaction fenced by the
+  parent's lock; with `connection(…)` that transaction is the caller's. The step is `WAITING`
+  until the child ends; every terminal path of a child completes it in the child's transaction
+  (`SUCCEEDED` with `child_state`, `result`, `last_error`) and makes a waiting parent due.
 - `Job.waitForJob(childId, Class[, Duration])` reads that step (only the job's own children) and
   returns a sealed `JobResult` (`Succeeded`, `Failed`, `Cancelled`, `CompensationFailed`,
   `TimedOut`) or suspends the job without a deadline (or until the wait's stored deadline). A

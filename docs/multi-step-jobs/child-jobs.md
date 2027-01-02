@@ -86,6 +86,7 @@ Receipt receipt = job.waitForJob(charge, CHARGE).orElseThrow();   // typed by th
 | `stepName(name)` | the step's name, default `start <job name>`; set it when a job starts several children with one name |
 | `reference(reference)` | the child's [reference](../jobs/README.md#references), default the parent's; `null` for none |
 | `compensateWith((step, childId) -> …)` | undo starting the child if the parent is cancelled or fails permanently, e.g. `bikesched.cancel(childId, "order cancelled")` |
+| `connection(connection)` | store the child and its step in the caller's transaction, see [below](#in-the-callers-transaction) |
 | `schedule()`, `schedule(Instant)`, `schedule(Duration)` | start the child and return its id |
 
 - The first run stores the child (type `CHILD`, with `parent_job_id`) and a `CHILD_JOB` step of the
@@ -93,16 +94,50 @@ Receipt receipt = job.waitForJob(charge, CHARGE).orElseThrow();   // typed by th
   runs find the step and return the same child's id without scheduling again; a step that started a
   child with another name is rejected (the step stores the child's name, so also after the child was
   deleted).
-- There is no `connection(…)` (the parent's step transaction is the transaction) and no
-  `schedule(Recurrence)`: children are never recurring. Occurrences of recurring jobs cannot start
-  children (`IllegalStateException`): the next occurrence replaces them, so nobody waits for their
-  children.
+- There is no `schedule(Recurrence)`: children are never recurring. Occurrences of recurring jobs
+  cannot start children (`IllegalStateException`): the next occurrence replaces them, so nobody
+  waits for their children.
 - Starting a child is rejected inside a step handler, like any nested step.
 - The child's name needs a handler registered on the parent's node, or has to be one of its
   [remote job names](../jobs/README.md#jobs-other-nodes-handle): the child then runs on a node
   handling it, and the parent waits for it as usual. There is no `handler(…)`:
   children connect jobs registered on their own; code that runs inline belongs in a
   [step](steps.md).
+
+### In the caller's transaction
+
+A handler that writes a row and starts a child for it can commit both together, as with
+[`connection(…)`](../jobs/README.md#transactional-scheduling) on `bikesched.newJob`:
+
+```java
+bikesched.registerJobHandler("place-order", job -> {
+    Order order = job.payload(Order.class);
+    UUID ship;
+    try (Connection connection = dataSource.getConnection()) {
+        connection.setAutoCommit(false);
+        insertShipment(connection, order);
+        ship = job.newJob("ship").payload(order).connection(connection).schedule();
+        connection.commit();   // shipment, child and step together, or none of them
+    }
+    job.waitForJob(ship, Receipt.class).orElseThrow();
+});
+```
+
+- The child and the parent's `CHILD_JOB` step are written on the connection, fenced by the
+  parent's lock like any child. bikesched does not commit, roll back or close the connection, nor
+  change its auto-commit mode.
+- The connection must not be in auto-commit mode (`IllegalArgumentException`): the child could
+  otherwise end before the step receiving its outcome exists.
+- The parent's row stays locked until the transaction ends, which blocks cancelling or releasing
+  the parent meanwhile: keep the transaction short.
+- Until the caller commits, the child does not run and `waitForJob` rejects its id as not a child
+  (`IllegalArgumentException`): commit before waiting.
+- If the caller rolls back, neither the child nor the step exists; a later run of the handler
+  starts a new child. Let the attempt fail after a rollback instead of continuing: a replay for
+  [compensation](steps.md#compensation) ends at the missing step, so later steps would not be
+  compensated. A run that finds the committed step returns its child and writes nothing.
+- If starting the child fails with a `BikeschedException`, PostgreSQL aborts the caller's
+  transaction, which then has to be rolled back.
 
 ## Waiting for children
 

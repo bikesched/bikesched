@@ -681,22 +681,37 @@ public final class JobStore {
    * Starts a child job as a step of its parent, exactly once: inserts the child and the parent's
    * {@code WAITING} step referencing it in one transaction, fenced by the parent's lock. If the
    * step exists, returns its child without scheduling; a {@code COMPENSATED} step (its parent was
-   * retried after its compensation) starts a new child.
+   * retried after its compensation) starts a new child. With a caller's connection, both are
+   * written in the caller's transaction, which commits or rolls them back.
    *
    * @param parentJobId the parent
    * @param lock the lock of the parent's claim (node and token)
    * @param stepName the step starting the child
    * @param child the child's attributes
    * @param compensable whether the step has a compensation
+   * @param connection the caller's connection, not in auto-commit mode; {@code null} for a
+   *     transaction of its own
    * @return the child's id, and whether it was started now
+   * @throws IllegalArgumentException if the caller's connection is in auto-commit mode
    * @throws IllegalStateException if the step name belongs to another type of step, or to a step
    *     that started a child of another name
    * @throws JobLockLostException if the parent is no longer running on the node
    */
   public ChildJob startChildJob(
-      UUID parentJobId, JobLock lock, String stepName, NewJob child, boolean compensable) {
-    return access.inTransaction(
+      UUID parentJobId,
+      JobLock lock,
+      String stepName,
+      NewJob child,
+      boolean compensable,
+      @Nullable Connection connection) {
+    Sql.Work<ChildJob> work =
         db -> {
+          // Committed one by one, the child could end before the step receiving its outcome exists.
+          if (connection != null && connection.getAutoCommit()) {
+            throw new IllegalArgumentException(
+                "Starting a child job on the caller's connection requires a transaction:"
+                    + " the connection must not be in auto-commit mode");
+          }
           StepStore.requireJobLock(db, parentJobId, lock);
           Optional<ChildJobStep> step =
               db.one(
@@ -772,7 +787,8 @@ public final class JobStore {
                           ActorType.JOB)
                       .child(childJobId, null)));
           return new ChildJob(childJobId, true);
-        },
+        };
+    DatabaseAccess.SqlExceptionHandler onFailure =
         e ->
             new BikeschedException(
                 "Starting child job '"
@@ -782,7 +798,10 @@ public final class JobStore {
                     + "' of bikesched job "
                     + parentJobId
                     + " failed",
-                e));
+                e);
+    return connection == null
+        ? access.inTransaction(work, onFailure)
+        : access.onCallerConnection(connection, work, onFailure);
   }
 
   /**
