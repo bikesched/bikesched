@@ -54,6 +54,42 @@ class SchedulingTest {
   }
 
   @Test
+  fun `concurrency key holds further jobs back in every way to schedule`() {
+    val name = unique("limited")
+    val typed = TypedJob.of(unique("limited-typed"), Report::class.java)
+    val key = ConcurrencyKey(unique("key"), 1)
+    testNode("limited").use { bikesched ->
+      val holder = bikesched.createJob(name = name, delay = 1.hours, concurrencyKey = key) {}
+      val held =
+        mutableListOf(
+          bikesched.createJob(name = name, concurrencyKey = key),
+          bikesched.createJob(typed, Report("a"), concurrencyKey = key) {},
+          bikesched.createJob(name = name, concurrencyKey = key, idempotencyKey = "k"),
+        )
+      TestDatabase.dataSource.connection.use { connection ->
+        connection.autoCommit = false
+        held +=
+          bikesched.createJob(
+            name = name,
+            payload = Report("b"),
+            connection = connection,
+            concurrencyKey = key,
+          )
+        connection.commit()
+      }
+
+      assertThat(bikesched.findJobOrNull(holder)?.state()).isEqualTo(JobState.SCHEDULED)
+      assertThat(held.map { bikesched.findJobOrNull(it)?.state() }).containsOnly(JobState.HELD)
+
+      bikesched.cancel(holder)
+      await().untilAsserted {
+        assertThat(held.map { bikesched.findJobOrNull(it)?.state() })
+          .containsOnly(JobState.SUCCEEDED)
+      }
+    }
+  }
+
+  @Test
   fun `idempotency key schedules a job and publishes an event once`() {
     val reports = unique("idempotent")
     val typed = TypedJob.of(unique("idempotent-typed"), Report::class.java)

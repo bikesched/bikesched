@@ -142,6 +142,28 @@ takes over its jobs. Today the docs ask for the driver's `socketTimeout`
 
 ## API
 
+### A `WHILE_RUNNING` mode for concurrency keys
+
+Concurrency keys ([issue 128](https://github.com/bikesched/bikesched/issues/128),
+`concurrencyKey(key, limit)`) let a job hold its slot from its first start until it ends, also
+while it sleeps or waits (mode `JOB`). That keeps the scheduling order, but a job sleeping between
+two calls to a rate-limited API ("at most 3 `crm` calls at once") occupies one of the slots
+meanwhile. Inngest's concurrency keys count only code that is running instead.
+
+- `concurrencyKey("crm", 3, ConcurrencyMode.WHILE_RUNNING)`, an overload next to the existing
+  method: the slot is taken when an attempt starts and freed when it suspends at a sleep, wait or
+  poll, or ends (a retry backoff holds none); same table and dynamic limit as mode `JOB`.
+- No free slot: the job stays `HELD` (a new job) or suspends `WAITING` (a resumed one) with a
+  position in the key's line; a freed slot makes it due. No order across a job's attempts.
+- The mode is stored on the key's row and cannot change while the key is in use: a different mode
+  is rejected (`IllegalArgumentException`) until the key is idle and its row removed.
+- Steps keep running within their job's slot; keys on single steps
+  (`job.newStep(…).concurrencyKey(…)`) would be a further step, a step of a job holding the same
+  key running in the job's slot (reentrant) to avoid a deadlock.
+- Not covered: per-node limits for compute-heavy work ("at most 2 conversions per machine"), which
+  need an in-memory semaphore per node rather than a database key.
+- Outcome: limits for shared resources that hold slots only while the work runs.
+
 ### Nullness checks beyond the core module
 
 All packages of `bikesched-core` are `@NullMarked` and checked with NullAway in the build

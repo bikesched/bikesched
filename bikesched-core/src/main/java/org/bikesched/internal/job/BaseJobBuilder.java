@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 import org.bikesched.JsonMapper;
 import org.bikesched.history.Actor;
+import org.bikesched.internal.database.ConcurrencyKey;
 import org.bikesched.internal.database.NewJob;
 import org.bikesched.internal.util.ValidationUtil;
 import org.bikesched.job.JobFailureHandler;
@@ -20,8 +21,8 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * The shared settings of the job builder implementations ({@link DefaultJobBuilder}, {@link
- * DefaultIdempotentJobBuilder}, {@link DefaultTransactionalJobBuilder}, {@link
- * DefaultStepJobBuilder}).
+ * DefaultConcurrencyKeyJobBuilder}, {@link DefaultIdempotentJobBuilder}, {@link
+ * DefaultTransactionalJobBuilder}, {@link DefaultStepJobBuilder}).
  *
  * @param <B> the builder interface
  */
@@ -83,6 +84,9 @@ public abstract class BaseJobBuilder<B extends JobSettings<B, P>, P extends @Nul
   /** Set by the builders of one-off jobs scheduled through bikesched, otherwise {@code null}. */
   @Nullable String idempotencyKey;
 
+  /** Set by the builders of one-off jobs scheduled through bikesched, otherwise {@code null}. */
+  @Nullable ConcurrencyKey concurrencyKey;
+
   @Nullable String reference;
 
   /** Whether {@link #reference(String)} was called; a child job inherits its parent's otherwise. */
@@ -108,6 +112,7 @@ public abstract class BaseJobBuilder<B extends JobSettings<B, P>, P extends @Nul
     this.maxAttempts = settings.maxAttempts;
     this.timeout = settings.timeout;
     this.idempotencyKey = settings.idempotencyKey;
+    this.concurrencyKey = settings.concurrencyKey;
     this.reference = settings.reference;
     this.referenceSet = settings.referenceSet;
     this.actor = settings.actor;
@@ -170,6 +175,16 @@ public abstract class BaseJobBuilder<B extends JobSettings<B, P>, P extends @Nul
     return self();
   }
 
+  /** Sets the concurrency key, for the builders of one-off jobs scheduled through bikesched. */
+  B setConcurrencyKey(String key, int limit) {
+    ValidationUtil.requireKey(key, "concurrency key");
+    if (limit < 1) {
+      throw new IllegalArgumentException("limit must be >= 1: " + limit);
+    }
+    this.concurrencyKey = new ConcurrencyKey(key, limit);
+    return self();
+  }
+
   @Override
   public B priority(int priority) {
     this.priority = priority;
@@ -210,6 +225,7 @@ public abstract class BaseJobBuilder<B extends JobSettings<B, P>, P extends @Nul
         null,
         idempotencyKey,
         reference,
+        concurrencyKey,
         actor);
   }
 

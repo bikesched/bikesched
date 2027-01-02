@@ -393,7 +393,8 @@ public interface Bikesched extends AutoCloseable, EventPublisher {
    * claiming it next instead of running its handler: right away if it is scheduled or waiting for
    * an event, after its current attempt if it is running (unless that attempt ends it). Its steps
    * that completed with a {@link org.bikesched.job.StepBuilder#compensateWith compensation} are
-   * compensated first; its unfinished steps, e.g. waiting for an event, are cancelled.
+   * compensated first; its unfinished steps, e.g. waiting for an event, are cancelled. A {@link
+   * org.bikesched.job.JobState#HELD held} job is cancelled immediately.
    *
    * @param jobId the job id
    * @return {@code false} if the job does not exist, has ended or is being compensated
@@ -416,7 +417,9 @@ public interface Bikesched extends AutoCloseable, EventPublisher {
   /**
    * Retries a job that failed permanently ({@code FAILED}), e.g. after fixing the cause: it is
    * scheduled to run right away with all its attempts again. Steps that completed are not executed
-   * again (unless they were compensated), so the job continues where it failed.
+   * again (unless they were compensated), so the job continues where it failed. A job with a {@link
+   * org.bikesched.job.JobBuilder#concurrencyKey(String, int) concurrency key} goes to the back of
+   * its key's line.
    *
    * @param jobId the job id
    * @return {@code false} if the job does not exist (e.g. deleted after the job retention) or has

@@ -1064,7 +1064,8 @@ public final class JobProcessor {
   /** What follows once the job ended: by its origin. */
   private FollowUp followUp(DefaultJob job) {
     return switch (job.origin()) {
-      case JobOrigin.OneOff ignored -> new FollowUp.None();
+      case JobOrigin.OneOff(String concurrencyKey) ->
+          concurrencyKey == null ? new FollowUp.None() : new FollowUp.FreeSlot(concurrencyKey);
       case JobOrigin.Child(UUID parentJobId, UUID batchStepId, String ignored) ->
           new FollowUp.NotifyParent(parentJobId, batchStepId);
       case JobOrigin.Occurrence ignored ->
@@ -1105,6 +1106,7 @@ public final class JobProcessor {
               ? ", next occurrence at " + next.scheduledAt()
               : ", next occurrence already pending";
       case FollowUp.None ignored -> "";
+      case FollowUp.FreeSlot ignored -> "";
       case FollowUp.NotifyParent ignored -> "";
     };
   }

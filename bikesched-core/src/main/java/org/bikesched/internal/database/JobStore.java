@@ -22,6 +22,7 @@ import org.bikesched.history.ActorType;
 import org.bikesched.history.JobAction;
 import org.bikesched.history.StepAction;
 import org.bikesched.internal.database.ClaimEnd.FollowUp;
+import org.bikesched.internal.database.ConcurrencyStore.Place;
 import org.bikesched.internal.database.HistoryStore.Change;
 import org.bikesched.internal.util.UuidUtil;
 import org.bikesched.internal.util.ValidationUtil;
@@ -43,18 +44,25 @@ public final class JobStore {
   private final HistoryStore history;
   private final JsonMapper jsonMapper;
   private final BatchStore batches;
+  private final ConcurrencyStore concurrency;
 
-  JobStore(DatabaseAccess access, HistoryStore history, JsonMapper jsonMapper, BatchStore batches) {
+  JobStore(
+      DatabaseAccess access,
+      HistoryStore history,
+      JsonMapper jsonMapper,
+      BatchStore batches,
+      ConcurrencyStore concurrency) {
     this.access = access;
     this.history = history;
     this.jsonMapper = jsonMapper;
     this.batches = batches;
+    this.concurrency = concurrency;
   }
 
   private static final String INSERT_JOB_SQL =
       """
-            insert into bikesched_jobs (id, name, type, payload, scheduled_at, priority, max_attempts, timeout_millis, recurrence, planned_run_at, idempotency_key, reference)
-            values (?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?)""";
+            insert into bikesched_jobs (id, name, type, state, payload, scheduled_at, priority, max_attempts, timeout_millis, recurrence, planned_run_at, idempotency_key, reference, concurrency_key, concurrency_limit, concurrency_position)
+            values (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""";
 
   // Inserts a job with an idempotency key unless a job of its name has the key (partial unique
   // index); FIND_KEYED_JOB_SQL then finds that job.
@@ -195,6 +203,7 @@ public final class JobStore {
                       cancel_message,
                       locked_by_node_id, lock_token, parent_job_id, failure_end_state,
                       failure_attempts, last_error, reference, batch_step_id, batch_key,
+                      concurrency_key,
                       exists (select 1 from bikesched_steps s
                                where s.job_id = bikesched_jobs.id and s.type = 'CHILD_JOB_BATCH'
                                  and s.state = 'WAITING') as waiting_batches""";
@@ -253,15 +262,20 @@ public final class JobStore {
 
   // Bikesched.retry(jobId): a FAILED job runs again with all its attempts, keeping its completed
   // steps (compensated ones are COMPENSATED and run again). Not for occurrences of recurring jobs
-  // and child jobs (FIND_NOT_RETRYABLE_SQL tells them apart when nothing was retried).
+  // and child jobs (FIND_NOT_RETRYABLE_SQL tells them apart when nothing was retried). With a
+  // concurrency key, it gets a new place at the back.
   private static final String RETRY_JOB_SQL =
       """
             update bikesched_jobs
-               set state = 'SCHEDULED', attempts = 0, compensation_end_state = null, compensation_attempts = 0,
+               set state = ?, concurrency_position = ?, attempts = 0, compensation_end_state = null, compensation_attempts = 0,
                    failure_attempts = 0, cancel_requested_at = null, cancel_message = null,
                    scheduled_at = now(), finished_at = null, updated_at = now()
              where id = ? and state = 'FAILED' and type = 'SINGLE'
-            returning state, attempts, name, scheduled_at""";
+            returning name""";
+
+  private static final String FIND_CONCURRENCY_KEY_SQL =
+      "select concurrency_key, concurrency_limit from bikesched_jobs"
+          + " where id = ? and concurrency_key is not null";
 
   private static final String FIND_NOT_RETRYABLE_SQL =
       """
@@ -441,17 +455,20 @@ public final class JobStore {
           .thenComparing(ClaimedJob::scheduledAt);
 
   /**
-   * Inserts a new {@code SCHEDULED} job; with an idempotency key, only unless a job of its name has
-   * the key.
+   * Inserts a new {@code SCHEDULED} job, or a {@code HELD} one if the slots of its concurrency key
+   * are taken; with an idempotency key, only unless a job of its name has the key.
    *
    * @param jobId the job id
    * @param job the job's attributes
    * @return {@code jobId}, or the id of the existing job with the job's idempotency key
    */
   public UUID insertJob(UUID jobId, NewJob job) {
-    return history.change(
-        db -> insertJob(db, jobId, job, ActorType.APPLICATION),
-        e -> new BikeschedException("Scheduling bikesched job '" + job.name() + "' failed", e));
+    Sql.Work<UUID> insert = db -> insertJob(db, jobId, job, ActorType.APPLICATION);
+    DatabaseAccess.SqlExceptionHandler onFailure =
+        e -> new BikeschedException("Scheduling bikesched job '" + job.name() + "' failed", e);
+    return job.concurrencyKey() == null
+        ? history.change(insert, onFailure)
+        : concurrency.inTransaction(insert, onFailure);
   }
 
   /**
@@ -462,28 +479,56 @@ public final class JobStore {
    * @param jobId the new job's id
    * @param job the job's attributes
    * @return {@code jobId}, or the id of the existing job with the job's idempotency key
+   * @throws IllegalArgumentException if the job has a concurrency key and the connection is in
+   *     auto-commit mode or not {@code READ COMMITTED}
    */
   public UUID insertJob(Connection connection, UUID jobId, NewJob job) {
     return access.onCallerConnection(
         connection,
-        db -> insertJob(db, jobId, job, ActorType.APPLICATION),
+        db -> {
+          if (job.concurrencyKey() != null) {
+            requireReadCommittedTransaction(connection);
+          }
+          return insertJob(db, jobId, job, ActorType.APPLICATION);
+        },
         e -> new BikeschedException("Scheduling bikesched job '" + job.name() + "' failed", e));
   }
 
-  private UUID insertJob(Sql db, UUID jobId, NewJob job, ActorType actor) throws SQLException {
-    if (job.idempotencyKey() == null) {
-      db.update(INSERT_JOB_SQL, insertParameters(jobId, job));
-      return inserted(db, jobId, job, actor);
+  /**
+   * Checks a caller's connection for a job with a concurrency key: in auto-commit mode, the key's
+   * lock would not outlive its statement; above {@code READ COMMITTED}, the transaction would not
+   * see the jobs committed since it started.
+   */
+  private static void requireReadCommittedTransaction(Connection connection) throws SQLException {
+    if (connection.getAutoCommit()) {
+      throw new IllegalArgumentException(
+          "Scheduling a job with a concurrency key on the caller's connection requires a"
+              + " transaction: the connection must not be in auto-commit mode");
     }
+    if (connection.getTransactionIsolation() > Connection.TRANSACTION_READ_COMMITTED) {
+      throw new IllegalArgumentException(
+          "Scheduling a job with a concurrency key on the caller's connection requires the"
+              + " isolation level READ COMMITTED");
+    }
+  }
+
+  private UUID insertJob(Sql db, UUID jobId, NewJob job, ActorType actor) throws SQLException {
+    ConcurrencyKey key = job.concurrencyKey();
+    Place place = key == null ? Place.WITHOUT_KEY : concurrency.place(db, key);
+    if (job.idempotencyKey() == null) {
+      db.update(INSERT_JOB_SQL, insertParameters(jobId, job, place));
+      return inserted(db, jobId, job, place, actor);
+    }
+    // With the key locked, the insert must not wait for the row of a conflicting job that is just
+    // ending: that transaction waits for the key. So an existing job is looked up first.
+    Optional<UUID> existing = key == null ? Optional.empty() : findKeyedJob(db, job);
     // A conflicting job deleted (retention) before it is found: insert again, once.
-    Optional<UUID> existing = Optional.empty();
     for (int attempt = 1; attempt <= 2 && existing.isEmpty(); attempt++) {
-      if (db.update(INSERT_KEYED_JOB_SQL, insertParameters(jobId, job)) == 1) {
-        return inserted(db, jobId, job, actor);
+      if (db.update(INSERT_KEYED_JOB_SQL, insertParameters(jobId, job, place)) == 1) {
+        return inserted(db, jobId, job, place, actor);
       }
       // A new statement: sees the conflicting job, also one committed while the insert waited.
-      existing =
-          db.one(FIND_KEYED_JOB_SQL, row -> row.uuid("id"), job.name(), job.idempotencyKey());
+      existing = findKeyedJob(db, job);
     }
     return existing.orElseThrow(
         () ->
@@ -491,26 +536,36 @@ public final class JobStore {
                 "The job with idempotency key '" + job.idempotencyKey() + "' disappeared twice"));
   }
 
-  private UUID inserted(Sql db, UUID jobId, NewJob job, ActorType actor) throws SQLException {
-    db.due(job.name(), job.scheduledAt());
-    history.record(db, created(jobId, job, actor));
+  private static Optional<UUID> findKeyedJob(Sql db, NewJob job) throws SQLException {
+    return db.one(FIND_KEYED_JOB_SQL, row -> row.uuid("id"), job.name(), job.idempotencyKey());
+  }
+
+  private UUID inserted(Sql db, UUID jobId, NewJob job, Place place, ActorType actor)
+      throws SQLException {
+    if (!place.isHeld()) {
+      db.due(job.name(), job.scheduledAt());
+    }
+    history.record(db, created(jobId, job, place, actor));
     return jobId;
   }
 
   /** The history entry of a new job (or occurrence). */
-  private static Change created(UUID jobId, NewJob job, ActorType actor) {
-    return Change.job(jobId, JobAction.SCHEDULED, JobState.SCHEDULED, 0, actor)
+  private static Change created(UUID jobId, NewJob job, Place place, ActorType actor) {
+    return Change.job(
+            jobId, place.isHeld() ? JobAction.HELD : JobAction.SCHEDULED, place.state(), 0, actor)
         .actor(job.actor())
         .dueAt(job.scheduledAt())
         .recurrence(job.recurrence(), null)
         .keys(job.idempotencyKey(), job.reference());
   }
 
-  private static Object[] insertParameters(UUID jobId, NewJob job) {
+  private static Object[] insertParameters(UUID jobId, NewJob job, Place place) {
+    ConcurrencyKey key = job.concurrencyKey();
     return new Object[] {
       jobId,
       job.name(),
       (job.recurrence() == null ? JobType.SINGLE : JobType.RECURRING).name(),
+      place.state().name(),
       job.payload(),
       job.scheduledAt(),
       job.priority(),
@@ -519,7 +574,10 @@ public final class JobStore {
       job.recurrence(),
       Sql.timestamp(job.plannedRunAt()),
       job.idempotencyKey(),
-      job.reference()
+      job.reference(),
+      key == null ? null : key.key(),
+      Sql.typed(key == null ? null : key.limit(), Types.INTEGER),
+      Sql.typed(place.position(), Types.BIGINT)
     };
   }
 
@@ -664,7 +722,8 @@ public final class JobStore {
                   : Optional.<EndedJob>empty(),
           e -> new BikeschedException("Completing bikesched job " + end.jobId() + " failed", e));
     }
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           List<StepRef> waitingBatches = lockBatches(db, end);
           if (!completeJob(db, end, result)) {
@@ -816,6 +875,14 @@ public final class JobStore {
   private record ChildJobStep(
       UUID id, StepType type, StepState state, UUID childJobId, String childName) {}
 
+  /** Runs the work ending a claim in a transaction, which frees its slot of a concurrency key. */
+  private <T> T endInTransaction(
+      ClaimEnd end, Sql.Work<T> work, DatabaseAccess.SqlExceptionHandler onFailure) {
+    return end.followUp() instanceof FollowUp.FreeSlot
+        ? concurrency.inTransaction(work, onFailure)
+        : access.inTransaction(work, onFailure);
+  }
+
   /**
    * After a job's state changed in the caller's transaction: once it ended, runs the claim's {@link
    * FollowUp}; once it ended or started compensating, cancels the held items of its waiting
@@ -844,6 +911,10 @@ public final class JobStore {
         yield false;
       }
       case FollowUp.ScheduleNext(var next) -> insertOccurrence(db, next, ActorType.NODE);
+      case FollowUp.FreeSlot(String concurrencyKey) -> {
+        concurrency.slotFreed(db, end.jobId(), concurrencyKey);
+        yield false;
+      }
       case FollowUp.None ignored -> false;
     };
   }
@@ -930,7 +1001,8 @@ public final class JobStore {
   public Optional<EndedJob> cancelJob(ClaimEnd end, @Nullable String message, boolean attemptRan) {
     UUID jobId = end.jobId();
     JobLock lock = end.lock();
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           // Its batches first (before their item steps, then the job): their held items are
           // cancelled with it. Always looked up: a job cancelled on request never ran its handler.
@@ -1002,9 +1074,10 @@ public final class JobStore {
     if (requestCancelClaimable(jobId, message, actor)) {
       return true;
     }
-    // A held item of a batch never ran: it ends right away. Admission only turns held items into
-    // scheduled ones, so if it was admitted meanwhile, requesting its cancellation again suffices.
+    // A held job is not running: it ends right away. Admission only turns held jobs into scheduled
+    // ones, so if it was admitted meanwhile, requesting its cancellation again suffices.
     return batches.cancelHeldItem(jobId, message, actor)
+        || concurrency.cancelHeld(jobId, message, actor)
         || requestCancelClaimable(jobId, message, actor);
   }
 
@@ -1039,27 +1112,39 @@ public final class JobStore {
   }
 
   /**
-   * Schedules a {@code FAILED} job to run again right away, see {@code RETRY_JOB_SQL}.
+   * Schedules a {@code FAILED} job to run again right away, see {@code RETRY_JOB_SQL}; with a
+   * concurrency key, at the back of the key's held jobs.
    *
    * @param jobId the job
    * @param actor the user retrying it, {@code null} for the application
-   * @return whether the job was failed and is now scheduled
+   * @return whether the job was failed and is now scheduled (or held)
    * @throws IllegalArgumentException if the job is an occurrence of a recurring job
    */
   public boolean retryJob(UUID jobId, @Nullable Actor actor) {
-    return history.change(
+    return concurrency.inTransaction(
         db -> {
-          Optional<ChangedJob> job = db.one(RETRY_JOB_SQL, ChangedJob::from, jobId);
-          if (job.isPresent()) {
-            db.dueNow(job.get().name());
+          Optional<ConcurrencyKey> key =
+              db.one(
+                  FIND_CONCURRENCY_KEY_SQL,
+                  row ->
+                      new ConcurrencyKey(
+                          row.string("concurrency_key"), row.integer("concurrency_limit")),
+                  jobId);
+          Place place = key.isEmpty() ? Place.WITHOUT_KEY : concurrency.place(db, key.get());
+          Optional<String> name =
+              db.one(
+                  RETRY_JOB_SQL,
+                  row -> row.string("name"),
+                  place.state().name(),
+                  Sql.typed(place.position(), Types.BIGINT),
+                  jobId);
+          if (name.isPresent()) {
+            if (!place.isHeld()) {
+              db.dueNow(name.get());
+            }
             history.record(
                 db,
-                Change.job(
-                        jobId,
-                        JobAction.RETRIED,
-                        job.get().state(),
-                        job.get().attempts(),
-                        ActorType.APPLICATION)
+                Change.job(jobId, JobAction.RETRIED, place.state(), 0, ActorType.APPLICATION)
                     .actor(actor));
             return true;
           }
@@ -1115,7 +1200,8 @@ public final class JobStore {
    */
   public Optional<EndedJob> completeCompensation(ClaimEnd end) {
     UUID jobId = end.jobId();
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           List<StepRef> waitingBatches = lockBatches(db, end);
           Optional<ChangedJob> ended =
@@ -1157,7 +1243,8 @@ public final class JobStore {
   public Optional<FailedJob> failCompensation(
       ClaimEnd end, String error, @Nullable Duration retryAfter) {
     UUID jobId = end.jobId();
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           List<StepRef> waitingBatches = lockBatches(db, end);
           Optional<FailedJob> failed =
@@ -1208,11 +1295,12 @@ public final class JobStore {
 
   private boolean insertOccurrence(Sql db, NewJob occurrence, ActorType actor) throws SQLException {
     UUID jobId = UuidUtil.timeOrdered();
-    if (db.update(INSERT_OCCURRENCE_SQL, insertParameters(jobId, occurrence)) == 0) {
+    if (db.update(INSERT_OCCURRENCE_SQL, insertParameters(jobId, occurrence, Place.WITHOUT_KEY))
+        == 0) {
       return false;
     }
     db.due(occurrence.name(), occurrence.scheduledAt());
-    history.record(db, created(jobId, occurrence, actor));
+    history.record(db, created(jobId, occurrence, Place.WITHOUT_KEY, actor));
     return true;
   }
 
@@ -1360,7 +1448,8 @@ public final class JobStore {
   public Optional<FailedJob> failJob(
       ClaimEnd end, String error, @Nullable Integer maxAttempts, @Nullable Duration retryAfter) {
     UUID jobId = end.jobId();
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           List<StepRef> waitingBatches = lockBatches(db, end);
           Optional<FailedJob> failed =
@@ -1411,7 +1500,8 @@ public final class JobStore {
    */
   public Optional<EndedJob> endFailing(ClaimEnd end, String reason, @Nullable String error) {
     UUID jobId = end.jobId();
-    return access.inTransaction(
+    return endInTransaction(
+        end,
         db -> {
           List<StepRef> waitingBatches = lockBatches(db, end);
           Optional<ChangedJob> ended =
@@ -1818,7 +1908,8 @@ public final class JobStore {
               row.uuid("batch_step_id"),
               row.string("batch_key"),
               row.string("recurrence"),
-              row.instant("planned_run_at")),
+              row.instant("planned_run_at"),
+              row.string("concurrency_key")),
           row.bool("cancel_requested"),
           row.string("cancel_message"),
           new JobLock(row.uuid("locked_by_node_id"), row.uuid("lock_token")),

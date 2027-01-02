@@ -69,7 +69,9 @@ create table bikesched_jobs (
     cancel_requested_at    timestamptz,                         -- Bikesched.cancel(jobId): cancelled on its next claim
     planned_run_at         timestamptz,                         -- planned run of an occurrence; unlike scheduled_at
                                                                 -- not moved by retries or event waits
+    concurrency_position   bigint,                              -- the order of the HELD jobs of its concurrency key
     timeout_millis         bigint,                              -- max. duration of an attempt; null: node default / none
+    concurrency_limit      integer,                             -- jobs of its key holding a slot at once, incl. itself
     parent_job_id          uuid,                                -- the job that started this one as a child
     batch_step_id          uuid,                                -- the batch step of the parent that started it
     locked_by_node_id      uuid,
@@ -81,6 +83,7 @@ create table bikesched_jobs (
     failure_end_state      text collate "C",                    -- FAILED or COMPENSATION_FAILED: the state a FAILING job ends in
     recurrence             text collate "C",                    -- occurrence of a recurring job: its recurrence's description
     idempotency_key        text collate "C",                    -- dedups scheduling: unique per name while the job exists
+    concurrency_key        text collate "C",                    -- limits how many jobs of the key run at once
     reference              text collate "C",                    -- the external entity the job is about; not unique
     batch_key              text collate "C",                    -- its key in its batch
     last_error             text,
@@ -98,12 +101,22 @@ create table bikesched_jobs (
     -- Only a WAITING job (waiting without a deadline) may have no scheduled_at.
     constraint bikesched_jobs_scheduled_at_check
         check (scheduled_at is not null or state = 'WAITING'),
-    -- Items of a batch know their batch step and key; only they can be HELD (not claimed until
-    -- admitted by their batch's parallelism). Their ids are in item order.
+    -- Items of a batch know their batch step and key. Their ids are in item order.
     constraint bikesched_jobs_batch_check
         check ((batch_step_id is null) = (batch_key is null)
-               and (batch_step_id is null or parent_job_id is not null)
-               and (state <> 'HELD' or batch_step_id is not null and attempts = 0)),
+               and (batch_step_id is null or parent_job_id is not null)),
+    -- A HELD job is not claimed until admitted, by its batch's parallelism or its concurrency key.
+    constraint bikesched_jobs_held_check
+        check (state <> 'HELD'
+               or (batch_step_id is not null or concurrency_key is not null) and attempts = 0),
+    -- Only one-off jobs have a concurrency key. An unfinished job with one holds a slot unless HELD.
+    constraint bikesched_jobs_concurrency_check
+        check ((concurrency_key is null) = (concurrency_limit is null)
+               and (concurrency_key is null) = (concurrency_position is null)
+               and (concurrency_key is null or type = 'SINGLE')
+               and concurrency_limit >= 1),
+    constraint bikesched_jobs_concurrency_key_check
+        check (char_length(concurrency_key) between 1 and 500 and octet_length(concurrency_key) <= 1500),
     constraint bikesched_jobs_batch_key_check
         check (char_length(batch_key) between 1 and 200 and octet_length(batch_key) <= 600),
     constraint bikesched_jobs_attempts_check
@@ -190,6 +203,14 @@ create index bikesched_jobs_reference_idx on bikesched_jobs (reference, id)
 -- admitting them as the batch's parallelism allows, and cancelling them with their batch.
 create index bikesched_jobs_held_idx on bikesched_jobs (batch_step_id, id)
     where state = 'HELD';
+
+-- The jobs waiting for a slot of their concurrency key, in the order they get one.
+create index bikesched_jobs_concurrency_held_idx on bikesched_jobs (concurrency_key, concurrency_position)
+    where concurrency_key is not null and state = 'HELD';
+
+-- The jobs holding a slot of their concurrency key, to count them.
+create index bikesched_jobs_concurrency_slot_idx on bikesched_jobs (concurrency_key)
+    where concurrency_key is not null and finished_at is null and state <> 'HELD';
 
 -- Steps of a job: each named step runs once per job, its result is persisted so a retried
 -- job can skip steps that already succeeded. The type tells what a step does:

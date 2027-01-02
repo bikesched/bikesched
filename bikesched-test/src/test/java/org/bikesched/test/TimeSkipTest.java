@@ -217,6 +217,21 @@ class TimeSkipTest extends AbstractTestModuleTest {
   }
 
   @Test
+  void advanceTimeMovesJobsHeldByTheirConcurrencyKey() {
+    try (Bikesched bikesched = buildNode("time-skip")) {
+      String type = uniqueType("held");
+      bikesched.registerJobHandler(type, job -> {});
+      bikesched.newJob(type).concurrencyKey(type, 1).schedule(DAY);
+      UUID held = bikesched.newJob(type).concurrencyKey(type, 1).schedule(DAY);
+      BikeschedTest.awaitJob(bikesched, held).untilState(JobState.HELD);
+
+      assertThat(BikeschedTest.advanceTime(DATA_SOURCE, DAY, type)).isEqualTo(2);
+
+      BikeschedTest.awaitJob(bikesched, held).untilSucceeded();
+    }
+  }
+
+  @Test
   void advanceTimeRejectsANegativeDuration() {
     assertThatThrownBy(
             () -> BikeschedTest.advanceTime(DATA_SOURCE, Duration.ofSeconds(-1), "any-type"))

@@ -319,6 +319,11 @@ public final class Sql {
       return rs.getInt(index(column));
     }
 
+    /** A {@code bigint} column; {@code 0} for SQL {@code null}. */
+    long longValue(String column) throws SQLException {
+      return rs.getLong(index(column));
+    }
+
     /** A {@code boolean} column; {@code false} for SQL {@code null}. */
     boolean bool(String column) throws SQLException {
       return rs.getBoolean(index(column));

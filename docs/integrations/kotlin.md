@@ -46,8 +46,8 @@ omitted options keep the builder defaults:
 | `handleJobs<T>(name) { payload -> }`, `handleJobs(name) { }` | registers the handler; the `Job` is the receiver |
 | `handleResultJobs<P, R>(name) { payload -> result }` | registers a handler whose value is the job's [result](../multi-step-jobs/child-jobs.md#result-types), as `job.complete(result)` would store it; a name of its own, as a `handleJobs<P, R>` would erase to the signature of `handleJobs<T>` |
 | `handleJobFailures<T>(name) { payload -> }`, `handleJobFailures(name) { }` | registers the [failure handler](../jobs/README.md#failure-handlers); the `FailedJob` is the receiver |
-| `createJob(name, payload, at, delay, priority, maxAttempts, timeout, connection, idempotencyKey, reference, actor, onFailure) { … }` | schedules a job (`at` or `delay`, otherwise due now; `connection` joins the caller's transaction) and returns its id; with an [`idempotencyKey`](../jobs/README.md#idempotency-keys), the id of the existing job with the key; `reference` is the job's [reference](../jobs/README.md#references), `actor` the user named in its [history](../jobs/README.md#history) |
-| `createJob(typedJob, payload, at, delay, priority, maxAttempts, timeout, connection, idempotencyKey, reference, actor, onFailure) { … }` | the same for a `TypedJob<T>`: the payload has the typed job's payload class, the optional handlers get it as `T` |
+| `createJob(name, payload, at, delay, priority, maxAttempts, timeout, connection, idempotencyKey, concurrencyKey, reference, actor, onFailure) { … }` | schedules a job (`at` or `delay`, otherwise due now; `connection` joins the caller's transaction) and returns its id; with an [`idempotencyKey`](../jobs/README.md#idempotency-keys), the id of the existing job with the key; `concurrencyKey = ConcurrencyKey(key, limit)` [limits the jobs of a key](../jobs/README.md#concurrency-keys); `reference` is the job's [reference](../jobs/README.md#references), `actor` the user named in its [history](../jobs/README.md#history) |
+| `createJob(typedJob, payload, at, delay, priority, maxAttempts, timeout, connection, idempotencyKey, concurrencyKey, reference, actor, onFailure) { … }` | the same for a `TypedJob<T>`: the payload has the typed job's payload class, the optional handlers get it as `T` |
 | `createRecurringJob(name, recurrence, payload, firstRun, delay, priority, maxAttempts, timeout, reference, actor, onFailure) { … }` | registers a recurring job and returns the id of its pending occurrence |
 | `Bikesched.publishEvent(name, key, payload, retention, connection, idempotencyKey, reference, actor)` | publishes an event and returns its id; with an [`idempotencyKey`](../multi-step-jobs/events.md#idempotency-keys), the id of the earlier event with the key while it is kept; `reference` is the event's [reference](../multi-step-jobs/events.md#references), `actor` the user named in its history |
 | `Job.publishEvent(name, key, payload, retention, stepName, reference)` | publishes once as a durable job step and returns the event's id, the same on every run; the event has the job's reference unless `reference` is given |
@@ -63,6 +63,17 @@ The optional trailing handler of `createJob` and `createRecurringJob` is registe
 unless it already has one; with a `payload` it gets the payload as its type, otherwise only the
 `Job`. `onFailure = { payload -> … }` (with the `FailedJob` as receiver) registers the name's
 failure handler the same way.
+
+Jobs with the same [concurrency key](../jobs/README.md#concurrency-keys) run one after another, or
+at most `limit` at a time, in the order they were scheduled:
+
+```kotlin
+bikesched.createJob(
+    name = "apply-change",
+    payload = change,
+    concurrencyKey = ConcurrencyKey("account-$accountId", limit = 1),
+)
+```
 
 ## Suspending functions
 

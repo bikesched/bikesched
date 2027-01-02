@@ -83,7 +83,9 @@ public final class Database {
     this.history = new HistoryStore(access, history);
     this.nodes = new NodeStore(access, this.history);
     this.batches = new BatchStore(access, this.history);
-    this.jobs = new JobStore(access, this.history, jsonMapper, batches);
+    this.jobs =
+        new JobStore(
+            access, this.history, jsonMapper, batches, new ConcurrencyStore(access, this.history));
     this.steps = new StepStore(access, this.history);
     this.events = new EventStore(access, this.history);
     this.admin = new AdminStore(access);

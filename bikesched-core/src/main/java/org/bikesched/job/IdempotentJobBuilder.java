@@ -38,6 +38,17 @@ public interface IdempotentJobBuilder<P extends @Nullable Object>
     extends JobHandlerSettings<IdempotentJobBuilder<P>, P> {
 
   /**
+   * Limits how many jobs with the same key run at a time, in scheduling order, see {@link
+   * JobBuilder#concurrencyKey(String, int)}.
+   *
+   * @param key the key, shared by jobs of any name, not blank, at most 500 characters
+   * @param limit how many jobs of the key, including this one, may hold a slot, at least 1
+   * @return this builder
+   * @throws IllegalArgumentException if the key is blank or too long or the limit is below 1
+   */
+  IdempotentJobBuilder<P> concurrencyKey(String key, int limit);
+
+  /**
    * Continues with storing the job in the caller's transaction, see {@link
    * JobBuilder#connection(Connection)}; it keeps the idempotency key and the settings made so far.
    * If a concurrent transaction stores a job with the same key, scheduling waits until that

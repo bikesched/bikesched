@@ -80,3 +80,4 @@ format of Michael Nygard (Status, Context, Decision, Consequences), see
 | [0067](0067-result-types-on-typed-jobs.md) | Result types on typed jobs | Accepted |
 | [0068](0068-schema-performance-review.md) | Schema performance review: null deadlines, indexes and column order | Accepted |
 | [0069](0069-releases-on-maven-central.md) | Releases on Maven Central | Accepted |
+| [0070](0070-concurrency-keys.md) | Concurrency keys with whole jobs holding the slots | Accepted |

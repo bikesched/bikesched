@@ -25,8 +25,9 @@ import org.bikesched.BikeschedException;
  */
 final class TimeSkip {
 
-  // The jobs a node may claim: unlocked, not ended.
-  private static final String PENDING = "('SCHEDULED', 'WAITING', 'COMPENSATING', 'FAILING')";
+  // The jobs not running and not ended; HELD ones keep their due time until they are admitted.
+  private static final String PENDING =
+      "('SCHEDULED', 'WAITING', 'COMPENSATING', 'FAILING', 'HELD')";
 
   // The channel the nodes listen on for due jobs; a payload is the job name to poll for.
   private static final String CHANNEL = "bikesched_jobs";

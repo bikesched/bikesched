@@ -69,7 +69,8 @@ public final class BikeschedTest {
    * again, a retry starts, a recurring occurrence runs, and an event wait, a wait for a child job
    * or a poll whose deadline is that due time times out. All of the job's stored times (its own and
    * those of its waiting steps) move back by the same amount, so later deadlines keep their
-   * distance. Listening nodes are notified, so the job is claimed at once.
+   * distance. Listening nodes are notified, so the job is claimed at once; a {@code HELD} job is
+   * due then, but still waits until it is admitted.
    *
    * @param dataSource the database of the job
    * @param jobId the job id
